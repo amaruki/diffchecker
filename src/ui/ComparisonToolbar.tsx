@@ -53,7 +53,7 @@ export function ComparisonCheckbox({ children, checked, onChange }: ComparisonCh
   return (
     <div className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-10">
       <Checkbox id={id} checked={checked} onCheckedChange={onChange} />
-      <FieldLabel htmlFor={id} className="flex min-h-8 flex-1 cursor-pointer select-none items-center text-[13px] font-normal text-foreground pointer-coarse:min-h-10">
+      <FieldLabel htmlFor={id} className="flex min-h-8 min-w-0 flex-1 cursor-pointer select-none items-center text-[13px] font-normal text-foreground pointer-coarse:min-h-10">
         {children}
       </FieldLabel>
     </div>
