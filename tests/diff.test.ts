@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { diffSheetContents } from "../src/core/diffSheet";
 import { diffWorkbooks } from "../src/core/diffWorkbook";
+import { resolveFormat } from "../src/core/format";
+import { cellText, GridBuilder, viewWorkbook, type StoredType } from "../src/core/pack";
 import { DEFAULT_OPTIONS, type AlignedRow, type DiffOptions } from "../src/core/types";
-import { book, clone, date, fx, PEOPLE, sheet, type Literal } from "./helpers";
+import { book, clone, fx, PEOPLE, sheet, type Literal } from "./helpers";
 
 const opts = (o: Partial<DiffOptions> = {}): DiffOptions => ({ ...DEFAULT_OPTIONS, ...o });
 const nonSame = (s: { rows: AlignedRow[] }) => s.rows.filter((r) => r.status !== "same");
@@ -35,7 +37,7 @@ describe("cell changes", () => {
   test("single changed cell", () => {
     const a = sheet("S", PEOPLE);
     const b = clone(a);
-    b.rows[2]![2] = { type: "s", value: "Arlington", text: "Arlington" };
+    b.rows[2]![2] = { type: "s", value: "Arlington" };
     const d = diffSheetContents(a, b, opts());
     expect(d.counts).toMatchObject({ changedRows: 1, changedCells: 1, addedRows: 0, removedRows: 0, addedCells: 0, removedCells: 0 });
     expect(nonSame(d)).toEqual([
@@ -64,18 +66,26 @@ describe("cell changes", () => {
     expect(d.counts.changedCells).toBe(0);
   });
 
-  test("number formatting does not count as a change", () => {
-    const a = sheet("S", [[{ type: "n", value: 1234.5, text: "1234.5" }]]);
-    const b = sheet("S", [[{ type: "n", value: 1234.5, text: "$1,234.50" }]]);
-    expect(diffSheetContents(a, b, opts()).counts.changedCells).toBe(0);
-  });
+  test("a cell shown with another number format is unchanged; another value is not", () => {
+    const formatted = (code: string, type: StoredType, raw: string) => {
+      const grid = new GridBuilder([resolveFormat(200, new Map([[200, code]]))]);
+      grid.add(0, 0, type, raw, 0, "");
+      const packed = { fileName: "f.xlsx", sheets: [{ name: "S", merges: [], grid: grid.finish() }] };
+      return { text: cellText(packed.sheets[0]!.grid, 0), sheet: viewWorkbook(packed).sheets[0]! };
+    };
+    const changed = (x: ReturnType<typeof formatted>, y: ReturnType<typeof formatted>) =>
+      diffSheetContents(x.sheet, y.sheet, opts()).counts.changedCells;
 
-  test("dates compare by value, not by display format", () => {
-    const a = sheet("S", [[date("2024-03-01T00:00:00.000Z", "3/1/24")]]);
-    const same = sheet("S", [[date("2024-03-01T00:00:00.000Z", "2024-03-01")]]);
-    const later = sheet("S", [[date("2024-03-02T00:00:00.000Z", "3/2/24")]]);
-    expect(diffSheetContents(a, same, opts()).counts.changedCells).toBe(0);
-    expect(diffSheetContents(a, later, opts()).counts.changedCells).toBe(1);
+    const plain = formatted("0.0", "n", "1234.5");
+    const currency = formatted('"$"#,##0.00', "n", "1234.5");
+    expect([plain.text, currency.text]).toEqual(["1234.5", "$1,234.50"]);
+    expect(changed(plain, currency)).toBe(0);
+
+    const short = formatted("m/d/yy", "dateSerial", "45352");
+    const iso = formatted("yyyy-mm-dd", "dateIso", "2024-03-01T00:00:00.000Z");
+    expect([short.text, iso.text]).toEqual(["3/1/24", "2024-03-01"]);
+    expect(changed(short, iso)).toBe(0);
+    expect(changed(short, formatted("m/d/yy", "dateSerial", "45353"))).toBe(1);
   });
 });
 

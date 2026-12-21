@@ -16,7 +16,7 @@ import {
 } from "./ui/styles";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { DEFAULT_OPTIONS, type DiffOptions } from "./core/types";
-import { MAX_WORKBOOK_BYTES } from "./core/parse";
+import { MAX_WORKBOOK_BYTES } from "./core/xlsx/limits";
 import { captureWorkbookReport, summarizeWorkbook, type WorkbookReport } from "./core/workbookReport";
 import { canSwap, INITIAL_STATE, reducer, type SlotState } from "./state/machine";
 import type { ComparisonSnapshot } from "./state/savedComparisons";

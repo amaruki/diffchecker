@@ -39,7 +39,7 @@ export function valueSignature(cell: Cell, opts: NormalizeOptions): string {
     case "d":
       return "d:" + String(cell.value);
     case "e":
-      return "e:" + cell.text;
+      return "e:" + String(cell.value);
   }
 }
 

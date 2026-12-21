@@ -4,9 +4,10 @@
  * Keeps the last parsed workbook per side so option changes re-run only the diff.
  */
 import { diffWorkbooks } from "../core/diffWorkbook";
-import { diffTransferables, packWorkbook, packWorkbookDiff, workbookTransferables } from "../core/pack";
-import { parseWorkbook, WorkbookParseError } from "../core/parse";
+import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables } from "../core/pack";
+import { parseWorkbook } from "../core/parse";
 import type { WorkbookData } from "../core/types";
+import { WorkbookParseError } from "../core/xlsx/limits";
 import type { Side, WorkerRequest, WorkerResponse } from "./protocol";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -21,15 +22,17 @@ function messageOf(err: unknown): string {
   return `Unexpected error: ${err instanceof Error ? err.message : String(err)}`;
 }
 
-function handleLoad(req: Extract<WorkerRequest, { type: "load" }>): void {
+async function handleLoad(req: Extract<WorkerRequest, { type: "load" }>): Promise<void> {
   const started = performance.now();
+  // Release the replaced workbook first, so a large file never shares memory with its predecessor.
+  delete books[req.side];
   try {
-    const wb = parseWorkbook(req.buffer, req.fileName);
-    books[req.side] = wb;
-    const packed = packWorkbook(wb);
+    const wb = await parseWorkbook(req.buffer, req.fileName);
+    books[req.side] = viewWorkbook(wb);
+    const copy = copyWorkbook(wb);
     reply(
-      { type: "loaded", id: req.id, side: req.side, workbook: packed, parseMs: performance.now() - started },
-      workbookTransferables(packed),
+      { type: "loaded", id: req.id, side: req.side, workbook: copy, parseMs: performance.now() - started },
+      workbookTransferables(copy),
     );
   } catch (err) {
     delete books[req.side];
@@ -60,11 +63,10 @@ function handleSwap(): void {
   if (!books.modified) delete books.modified;
 }
 
-scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
-  const req = event.data;
+async function handle(req: WorkerRequest): Promise<void> {
   switch (req.type) {
     case "load":
-      handleLoad(req);
+      await handleLoad(req);
       break;
     case "clear":
       delete books[req.side];
@@ -76,4 +78,15 @@ scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       handleSwap();
       break;
   }
+}
+
+/**
+ * Parsing is asynchronous, so requests queue: "clear", "swap" and "diff" rely on every earlier
+ * load being finished, and parsing one file at a time halves the peak memory of a large pair.
+ */
+let queue: Promise<void> = Promise.resolve();
+
+scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
+  // A rejected promise does not reach the main thread's `onerror`; reportError does.
+  queue = queue.then(() => handle(event.data)).catch(reportError);
 };

@@ -39,7 +39,7 @@ function prepare(sheet: SheetData | null, opts: DiffOptions): PreparedSheet {
   const sigs: string[] = [];
   if (!sheet) return { refs, sigs };
   for (let r = 0; r < sheet.rows.length; r++) {
-    const sig = rowSignature(sheet.rows[r], opts);
+    const sig = rowSignature(sheet.rows.at(r), opts);
     sigs.push(sig);
     if (opts.ignoreEmpty && sig === "") continue;
     refs.push({ index: r, hash: cyrb53(sig), sig });
@@ -49,7 +49,7 @@ function prepare(sheet: SheetData | null, opts: DiffOptions): PreparedSheet {
 
 function keyedRefs(sheet: SheetData | null, refs: RowRef[], opts: DiffOptions): KeyedRowRef[] {
   if (!sheet) return [];
-  return refs.map((ref) => ({ index: ref.index, key: keyOf(sheet.rows[ref.index], opts.keyColumn, opts) }));
+  return refs.map((ref) => ({ index: ref.index, key: keyOf(sheet.rows.at(ref.index), opts.keyColumn, opts) }));
 }
 
 function align(orig: SheetData | null, mod: SheetData | null, a: RowRef[], b: RowRef[], opts: DiffOptions): RowPair[] {
@@ -144,19 +144,19 @@ export function diffSheetContents(orig: SheetData | null, mod: SheetData | null,
   for (let k = 0; k < pairs.length; k++) {
     const { orig: o, mod: m } = pairs[k]!;
     if (o === -1) {
-      const cells = oneSidedCells(mod?.rows[m], "added", opts);
+      const cells = oneSidedCells(mod?.rows.at(m), "added", opts);
       counts.addedRows++;
       counts.addedCells += cells.length;
       rows[k] = { orig: -1, mod: m, status: "added", cells };
     } else if (m === -1) {
-      const cells = oneSidedCells(orig?.rows[o], "removed", opts);
+      const cells = oneSidedCells(orig?.rows.at(o), "removed", opts);
       counts.removedRows++;
       counts.removedCells += cells.length;
       rows[k] = { orig: o, mod: -1, status: "removed", cells };
     } else if (pa.sigs[o] === pb.sigs[m]) {
       rows[k] = { orig: o, mod: m, status: "same" };
     } else {
-      const cells = diffRowCells(orig?.rows[o], mod?.rows[m], opts);
+      const cells = diffRowCells(orig?.rows.at(o), mod?.rows.at(m), opts);
       counts.changedRows++;
       for (const cell of cells) {
         if (cell.status === "added") counts.addedCells++;

@@ -9,8 +9,8 @@
  * Layout is CSR (compressed sparse row): cells of row r occupy indexes
  * rowPtr[r] .. rowPtr[r+1]-1, sorted by column.
  */
-import { forEachPresent } from "./sparse";
-import type { AlignedRow, CellStatus, CellType, ChangeKind, RowStatus, SheetData, SheetDiff, WorkbookData, WorkbookDiff } from "./types";
+import { displayDate, displayNumber, displayText, GENERAL_FORMAT, msToSerial, serialToMs, type CellFormat } from "./format";
+import type { AlignedRow, Cell, CellStatus, CellType, ChangeKind, Row, RowSource, RowStatus, SheetDiff, WorkbookData, WorkbookDiff } from "./types";
 
 /* ------------------------------------------------------------------- grids */
 
@@ -19,10 +19,14 @@ export interface PackedGrid {
   colCount: number;
   rowPtr: Int32Array;
   cols: Int32Array;
+  /** Index into STORED_TYPES. */
   types: Uint8Array;
-  /** End offset of each cell's display text in `text`; the start is the previous end (or 0). */
-  textEnd: Int32Array;
-  text: string;
+  /** Index into `formats`. */
+  formatIds: Uint16Array;
+  /** Number formats of the workbook; display text is computed from them when a cell is read. */
+  formats: readonly CellFormat[];
+  date1904: boolean;
+  /** End offset of each cell's raw value in `raw`; the start is the previous end (or 0). */
   rawEnd: Int32Array;
   raw: string;
   /** Empty slice = no formula. */
@@ -41,70 +45,154 @@ export interface PackedWorkbook {
   sheets: PackedSheet[];
 }
 
-const TYPE_CODES: readonly CellType[] = ["s", "n", "b", "d", "e"];
+/**
+ * How a raw value is stored. Dates keep their source form, a day count (`dateSerial`) or
+ * ISO 8601 text (`dateIso`), because converting either one loses precision.
+ */
+export type StoredType = "s" | "n" | "b" | "e" | "dateSerial" | "dateIso";
+const STORED_TYPES: readonly StoredType[] = ["s", "n", "b", "e", "dateSerial", "dateIso"];
 
-export function packSheet(sheet: SheetData): PackedSheet {
-  let nCells = 0;
-  for (const row of sheet.rows) {
-    forEachPresent(row, () => {
-      nCells++;
-    });
+/** Strings joined at a time while building; keeps the number of live small strings low. */
+const JOIN_BATCH = 16_384;
+
+/** Append-only Int32Array that doubles its capacity when full. */
+class Int32List {
+  length = 0;
+  private data = new Int32Array(1024);
+
+  push(value: number): void {
+    if (this.length === this.data.length) {
+      const grown = new Int32Array(this.data.length * 2);
+      grown.set(this.data);
+      this.data = grown;
+    }
+    this.data[this.length++] = value;
   }
-  const rowPtr = new Int32Array(sheet.rows.length + 1);
-  const cols = new Int32Array(nCells);
-  const types = new Uint8Array(nCells);
-  const textEnd = new Int32Array(nCells);
-  const rawEnd = new Int32Array(nCells);
-  const formulaEnd = new Int32Array(nCells);
-  const texts: string[] = [];
-  const raws: string[] = [];
-  const formulas: string[] = [];
-  let k = 0;
-  let tLen = 0;
-  let rLen = 0;
-  let fLen = 0;
-  for (let r = 0; r < sheet.rows.length; r++) {
-    rowPtr[r] = k;
-    const row = sheet.rows[r]!;
-    forEachPresent(row, (cell, c) => {
-      const raw = String(cell.value);
-      const formula = cell.formula ?? "";
-      cols[k] = c;
-      types[k] = TYPE_CODES.indexOf(cell.type);
-      texts.push(cell.text);
-      raws.push(raw);
-      formulas.push(formula);
-      tLen += cell.text.length;
-      rLen += raw.length;
-      fLen += formula.length;
-      textEnd[k] = tLen;
-      rawEnd[k] = rLen;
-      formulaEnd[k] = fLen;
-      k++;
-    });
+
+  toArray(): Int32Array<ArrayBuffer> {
+    return this.data.slice(0, this.length);
   }
-  rowPtr[sheet.rows.length] = k;
+}
+
+/** One concatenated string plus the end offset of every slice. */
+class TextColumn {
+  readonly ends = new Int32List();
+  private readonly joined: string[] = [];
+  private batch: string[] = [];
+  private length = 0;
+
+  push(value: string): void {
+    if (value !== "") {
+      this.length += value.length;
+      this.batch.push(value);
+      if (this.batch.length === JOIN_BATCH) this.flush();
+    }
+    this.ends.push(this.length);
+  }
+
+  toString(): string {
+    this.flush();
+    return this.joined.join("");
+  }
+
+  private flush(): void {
+    this.joined.push(this.batch.join(""));
+    this.batch = [];
+  }
+}
+
+/** Builds a PackedGrid cell by cell, so a parser never holds an object per cell. */
+export class GridBuilder {
+  private readonly rowPtr = new Int32List();
+  private readonly cols = new Int32List();
+  private readonly types = new Int32List();
+  private readonly formatIds = new Int32List();
+  private readonly raw = new TextColumn();
+  private readonly formula = new TextColumn();
+  private colCount = 0;
+
+  constructor(
+    private readonly formats: readonly CellFormat[] = [GENERAL_FORMAT],
+    private readonly date1904 = false,
+  ) {}
+
+  /** Cells must arrive in ascending (row, col) order. `formula` is "" for a constant cell. */
+  add(row: number, col: number, type: StoredType, raw: string, formatId: number, formula: string): void {
+    while (this.rowPtr.length <= row) this.rowPtr.push(this.cols.length);
+    this.cols.push(col);
+    this.types.push(STORED_TYPES.indexOf(type));
+    this.formatIds.push(formatId);
+    this.raw.push(raw);
+    this.formula.push(formula);
+    if (col >= this.colCount) this.colCount = col + 1;
+  }
+
+  /** `rowCount` keeps trailing empty rows; by default the grid ends at the last row with a cell. */
+  finish(rowCount = this.rowPtr.length): PackedGrid {
+    while (this.rowPtr.length <= rowCount) this.rowPtr.push(this.cols.length);
+    return {
+      rowCount,
+      colCount: this.colCount,
+      rowPtr: this.rowPtr.toArray(),
+      cols: this.cols.toArray(),
+      types: Uint8Array.from(this.types.toArray()),
+      formatIds: Uint16Array.from(this.formatIds.toArray()),
+      formats: this.formats,
+      date1904: this.date1904,
+      rawEnd: this.raw.ends.toArray(),
+      raw: this.raw.toString(),
+      formulaEnd: this.formula.ends.toArray(),
+      formula: this.formula.toString(),
+    };
+  }
+}
+
+function decodeCell(grid: PackedGrid, i: number): Cell {
+  const { type, raw } = readRaw(grid, i);
+  const value = type === "n" ? Number(raw) : type === "b" ? raw === "true" : raw;
+  const formula = cellFormula(grid, i);
+  return formula === null ? { type, value } : { type, value, formula };
+}
+
+/** Rows of a packed grid as the diff engine reads them. Each access decodes one row, which the caller drops after use. */
+function packedRows(grid: PackedGrid): RowSource {
   return {
-    name: sheet.name,
-    merges: sheet.merges,
-    grid: {
-      rowCount: sheet.rows.length,
-      colCount: sheet.colCount,
-      rowPtr,
-      cols,
-      types,
-      textEnd,
-      text: texts.join(""),
-      rawEnd,
-      raw: raws.join(""),
-      formulaEnd,
-      formula: formulas.join(""),
+    length: grid.rowCount,
+    at(r) {
+      if (r < 0 || r >= grid.rowCount) return undefined;
+      const row: Row = [];
+      for (let i = grid.rowPtr[r]!; i < grid.rowPtr[r + 1]!; i++) row[grid.cols[i]!] = decodeCell(grid, i);
+      return row;
     },
   };
 }
 
-export function packWorkbook(wb: WorkbookData): PackedWorkbook {
-  return { fileName: wb.fileName, sheets: wb.sheets.map(packSheet) };
+/** A packed workbook in the shape the diff engine reads. Shares the packed data. */
+export function viewWorkbook(wb: PackedWorkbook): WorkbookData {
+  return {
+    fileName: wb.fileName,
+    sheets: wb.sheets.map(({ name, merges, grid }) => ({ name, merges, colCount: grid.colCount, rows: packedRows(grid) })),
+  };
+}
+
+/** A copy with its own typed arrays, for transfer to another thread while the source stays usable. */
+export function copyWorkbook(wb: PackedWorkbook): PackedWorkbook {
+  return {
+    fileName: wb.fileName,
+    sheets: wb.sheets.map(({ name, merges, grid }) => ({
+      name,
+      merges,
+      grid: {
+        ...grid,
+        rowPtr: grid.rowPtr.slice(),
+        cols: grid.cols.slice(),
+        types: grid.types.slice(),
+        formatIds: grid.formatIds.slice(),
+        rawEnd: grid.rawEnd.slice(),
+        formulaEnd: grid.formulaEnd.slice(),
+      },
+    })),
+  };
 }
 
 /** Index of the cell at (row, col), or -1. Binary search within the row. */
@@ -131,18 +219,38 @@ export interface CellView {
   formula: string | null;
 }
 
-export function readCell(grid: PackedGrid, i: number): CellView {
-  const formula = slice(grid.formula, grid.formulaEnd, i);
-  return {
-    type: TYPE_CODES[grid.types[i]!]!,
-    text: slice(grid.text, grid.textEnd, i),
-    raw: slice(grid.raw, grid.rawEnd, i),
-    formula: formula === "" ? null : formula,
-  };
+const CELL_TYPE: Record<StoredType, CellType> = { s: "s", n: "n", b: "b", e: "e", dateSerial: "d", dateIso: "d" };
+
+function readRaw(grid: PackedGrid, i: number): { type: CellType; raw: string } {
+  const stored = STORED_TYPES[grid.types[i]!]!;
+  const raw = slice(grid.raw, grid.rawEnd, i);
+  return { type: CELL_TYPE[stored], raw: stored === "dateSerial" ? new Date(serialToMs(Number(raw), grid.date1904)).toISOString() : raw };
 }
 
+export function readCell(grid: PackedGrid, i: number): CellView {
+  return { ...readRaw(grid, i), text: cellText(grid, i), formula: cellFormula(grid, i) };
+}
+
+/** Text as Excel would display it, with the number format applied. */
 export function cellText(grid: PackedGrid, i: number): string {
-  return slice(grid.text, grid.textEnd, i);
+  const raw = slice(grid.raw, grid.rawEnd, i);
+  const format = grid.formats[grid.formatIds[i]!] ?? GENERAL_FORMAT;
+  switch (STORED_TYPES[grid.types[i]!]!) {
+    case "s":
+      return displayText(raw, format);
+    case "n":
+      return displayNumber(Number(raw), format, grid.date1904);
+    case "b":
+      return displayText(raw === "true" ? "TRUE" : "FALSE", format);
+    case "e":
+      return raw;
+    case "dateSerial":
+      return displayDate(Number(raw), format, grid.date1904);
+    case "dateIso": {
+      const ms = Date.parse(raw);
+      return Number.isNaN(ms) ? raw : displayDate(msToSerial(ms, grid.date1904), format, grid.date1904);
+    }
+  }
 }
 
 export function cellFormula(grid: PackedGrid, i: number): string | null {
@@ -233,7 +341,7 @@ export function cellCodeAt(rows: PackedRows, row: number, col: number): CellCode
 /* ---------------------------------------------------------------- transfer */
 
 function gridBuffers(g: PackedGrid): ArrayBuffer[] {
-  return [g.rowPtr, g.cols, g.types, g.textEnd, g.rawEnd, g.formulaEnd].map((a) => a.buffer as ArrayBuffer);
+  return [g.rowPtr, g.cols, g.types, g.formatIds, g.rawEnd, g.formulaEnd].map((a) => a.buffer as ArrayBuffer);
 }
 
 export function workbookTransferables(wb: PackedWorkbook): ArrayBuffer[] {

@@ -14,8 +14,8 @@ interface SheetPair {
 
 function rowHashSet(sheet: SheetData, opts: DiffOptions): Set<number> {
   const set = new Set<number>();
-  for (const row of sheet.rows) {
-    const sig = rowSignature(row, opts);
+  for (let r = 0; r < sheet.rows.length; r++) {
+    const sig = rowSignature(sheet.rows.at(r), opts);
     if (sig !== "") set.add(cyrb53(sig));
   }
   return set;

@@ -1,17 +1,16 @@
 /**
  * Data shapes shared by the parser, the diff engine, the worker and the UI.
- * Everything here must survive structuredClone (no classes, no functions, no Maps).
+ * Workbooks and results cross threads in the packed encodings of pack.ts.
  */
 
 /** s = string, n = number, b = boolean, d = date, e = error. */
 export type CellType = "s" | "n" | "b" | "d" | "e";
 
+/** A cell as the diff engine compares it. Display text belongs to the packed grid. */
 export interface Cell {
   type: CellType;
-  /** Raw value. Dates are ISO-8601 strings so they clone and compare cheaply. */
+  /** Raw value. Dates are ISO-8601 strings and errors are their code, e.g. "#N/A". */
   value: string | number | boolean;
-  /** Text as Excel would display it (number format applied). Used for rendering only. */
-  text: string;
   /** Formula without the leading "=". Absent for constant cells. */
   formula?: string;
 }
@@ -19,10 +18,15 @@ export interface Cell {
 /** A row is a sparse array indexed by 0-based column. Holes mean "no cell". */
 export type Row = Array<Cell | undefined>;
 
+/** Rows by 0-based row number (row 0 = Excel row 1). A plain Row[] satisfies this, and so does a packed grid. */
+export interface RowSource {
+  readonly length: number;
+  at(index: number): Row | undefined;
+}
+
 export interface SheetData {
   name: string;
-  /** Indexed by 0-based row number (row 0 = Excel row 1). */
-  rows: Row[];
+  rows: RowSource;
   /** Number of columns in the used range (max column index + 1). */
   colCount: number;
   /** Merged ranges in A1 notation, e.g. "A1:C1". Sorted. */

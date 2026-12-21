@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { diffSheetContents } from "../src/core/diffSheet";
-import { cellCodeAt, cellIndex, CellCode, packRows, packSheet, readCell, ROW_STATUS } from "../src/core/pack";
+import { cellCodeAt, cellIndex, CellCode, packRows, readCell, ROW_STATUS } from "../src/core/pack";
 import { DEFAULT_OPTIONS } from "../src/core/types";
 import { columnName, parseColumnName } from "../src/ui/columns";
-import { fx, sheet } from "./helpers";
+import { fx, packSheet, sheet } from "./helpers";
 
 describe("packSheet", () => {
   test("round-trips sparse cells", () => {

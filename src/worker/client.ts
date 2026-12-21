@@ -23,7 +23,7 @@ export class DiffWorkerClient {
     return id;
   }
 
-  /** Release the worker's retained WorkbookData for `side`. */
+  /** Release the worker's retained workbook for `side`. */
   clear(side: Side): void {
     this.post({ type: "clear", side });
   }

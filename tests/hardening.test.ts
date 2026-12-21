@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { alignBySequence, type RowRef } from "../src/core/align";
 import { diffSheetContents } from "../src/core/diffSheet";
 import { diffWorkbooks } from "../src/core/diffWorkbook";
-import { packSheet, packWorkbook, packWorkbookDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../src/core/pack";
-import { MAX_UNCOMPRESSED_BYTES, MAX_WORKBOOK_BYTES, parseWorkbook, WorkbookParseError } from "../src/core/parse";
+import { packWorkbookDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../src/core/pack";
+import { parseWorkbook } from "../src/core/parse";
 import { DEFAULT_OPTIONS, type Row } from "../src/core/types";
+import { MAX_UNCOMPRESSED_BYTES, MAX_WORKBOOK_BYTES, WorkbookParseError } from "../src/core/xlsx/limits";
 import { captureWorkbookReport } from "../src/core/workbookReport";
 import { INITIAL_STATE, reducer, transition } from "../src/state/machine";
 import { decodeWorkbookReport, encodeWorkbookReport, isValidWorkbookReport } from "../src/state/reportEncoding";
@@ -19,7 +20,7 @@ import { DEFAULT_TEXT_OPTIONS } from "../src/text/types";
 import { cellAddress, columnName, MAX_COLUMN_INDEX, parseColumnName } from "../src/ui/columns";
 import { lowerBound, upperBound } from "../src/ui/navigation";
 import { syncScroll } from "../src/ui/scrollSync";
-import { book, sheet } from "./helpers";
+import { book, packSheet, packWorkbook, sheet } from "./helpers";
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
   const map = new Map(Object.entries(initial));
@@ -65,20 +66,20 @@ function fakeZip(entryName: string, uncompressedSize: number): ArrayBuffer {
 }
 
 describe("parseWorkbook hardening", () => {
-  test("rejects oversized buffers before SheetJS runs", () => {
+  test("rejects oversized buffers before inflating", async () => {
     const oversized = new ArrayBuffer(MAX_WORKBOOK_BYTES + 1);
-    expect(() => parseWorkbook(oversized, "huge.xlsx")).toThrow(WorkbookParseError);
-    expect(() => parseWorkbook(oversized, "huge.xlsx")).toThrow(/limit is 100 MB/i);
+    await expect(parseWorkbook(oversized, "huge.xlsx")).rejects.toThrow(WorkbookParseError);
+    await expect(parseWorkbook(oversized, "huge.xlsx")).rejects.toThrow(/limit is 100 MB/i);
   });
 
-  test("rejects ZIP decompression bombs via Central Directory pre-flight check", () => {
+  test("rejects ZIP decompression bombs via Central Directory pre-flight check", async () => {
     const bomb = fakeZip("[Content_Types].xml", MAX_UNCOMPRESSED_BYTES + 1024);
-    expect(() => parseWorkbook(bomb, "bomb.xlsx")).toThrow(/safety limit/i);
+    await expect(parseWorkbook(bomb, "bomb.xlsx")).rejects.toThrow(/safety limit/i);
   });
 
-  test("rejects non-OOXML ZIP archives missing [Content_Types].xml", () => {
+  test("rejects non-OOXML ZIP archives missing [Content_Types].xml", async () => {
     const plainZip = fakeZip("hello.txt", 12);
-    expect(() => parseWorkbook(plainZip, "not-xlsx.xlsx")).toThrow(/\[Content_Types\]\.xml/i);
+    await expect(parseWorkbook(plainZip, "not-xlsx.xlsx")).rejects.toThrow(/\[Content_Types\]\.xml/i);
   });
 });
 
@@ -95,7 +96,7 @@ describe("spreadsheet diff correctness & DoS guards", () => {
     const makeWide = (val: number) => {
       const rows: Row[] = Array.from({ length: 2_000 }, (_, r) => {
         const row: Row = [];
-        row[16_383] = { type: "n", value: r + val, text: String(r + val) };
+        row[16_383] = { type: "n", value: r + val };
         return row;
       });
       return { name: "Wide", rows, colCount: 16_384, merges: [] };

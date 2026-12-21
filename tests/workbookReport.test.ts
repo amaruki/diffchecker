@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { diffWorkbooks } from "../src/core/diffWorkbook";
-import { CellCode, packWorkbook, packWorkbookDiff } from "../src/core/pack";
+import { CellCode, packWorkbookDiff } from "../src/core/pack";
 import { DEFAULT_OPTIONS, type WorkbookData } from "../src/core/types";
 import { captureWorkbookReport } from "../src/core/workbookReport";
 import { decodeWorkbookReport, encodeWorkbookReport } from "../src/state/reportEncoding";
-import { book, fx, sheet } from "./helpers";
+import { book, fx, packWorkbook, sheet } from "./helpers";
 
 function report(original: WorkbookData, modified: WorkbookData) {
   const options = { ...DEFAULT_OPTIONS, rowMatching: "index", compareMode: "formulas" } as const;
