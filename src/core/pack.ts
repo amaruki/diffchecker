@@ -231,6 +231,23 @@ export function readCell(grid: PackedGrid, i: number): CellView {
   return { ...readRaw(grid, i), text: cellText(grid, i), formula: cellFormula(grid, i) };
 }
 
+export function cellRaw(grid: PackedGrid, i: number): string {
+  return slice(grid.raw, grid.rawEnd, i);
+}
+
+export function isDateSerial(grid: PackedGrid, i: number): boolean {
+  return STORED_TYPES[grid.types[i]!] === "dateSerial";
+}
+
+/** True when a number format can make the display text differ from the raw value. */
+export function hasFormattedText(grid: PackedGrid, i: number): boolean {
+  const type = STORED_TYPES[grid.types[i]!]!;
+  if (type === "e") return false;
+  if (type === "dateSerial" || type === "dateIso") return true;
+  const format = grid.formats[grid.formatIds[i]!] ?? GENERAL_FORMAT;
+  return type === "n" ? format.code !== GENERAL_FORMAT.code : format.affectsText;
+}
+
 /** Text as Excel would display it, with the number format applied. */
 export function cellText(grid: PackedGrid, i: number): string {
   const raw = slice(grid.raw, grid.rawEnd, i);

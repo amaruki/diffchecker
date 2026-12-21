@@ -4,7 +4,7 @@
  *  - Strict production CSP in dist/index.html (no inline scripts) and HTTP CSP on worker scripts
  *  - Zero console errors, zero uncaught exceptions, zero CSP violations
  *  - Theme switcher, Spreadsheet sample diff, Grid keyboard navigation, Settings toggle,
- *    hidden columns,
+ *    search, hidden columns,
  *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, and Text/JSON sample diff
  */
 import { spawn, type Subprocess } from "bun";
@@ -249,7 +249,16 @@ try {
   );
   assert(afterArrowCell !== initialCell, `ArrowRight should move cell selection (stayed on ${initialCell})`);
 
-  // 5. Hide a column
+  // 5. Search and hide a column
+  await cdp.eval(`(() => {
+    const input = document.querySelector('input[aria-label="Search this sheet"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await cdp.waitFor(`document.querySelector('[data-match="true"]')`, "highlighted search matches");
+  await cdp.clickRequired(`document.querySelector('button[aria-label="Next match"]')`, "Next match button");
+  await cdp.waitFor(`document.querySelector('[data-cell-selected="true"][data-match="true"]')`, "selected search match");
+
   const headers = `[...document.querySelectorAll('[data-column]')].map(h => h.textContent).join()`;
   assert((await cdp.eval<string>(headers)).includes("B"), "Column B should show before it is hidden");
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Columns')`, "Columns button");
@@ -310,7 +319,7 @@ try {
   );
 
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
-  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Hidden columns, Save/Report/Delete, and Text/JSON verified with 0 errors.");
+  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Save/Report/Delete, and Text/JSON verified with 0 errors.");
 } finally {
   cdp?.close();
   chrome?.kill();

@@ -1,6 +1,16 @@
 import { Button } from "@/components/ui/button";
 import { Icon } from "./Icon";
 
+interface NavKeys {
+  /** Shown in the button's tooltip. */
+  hint: string;
+  /** Value for `aria-keyshortcuts`. */
+  aria: string;
+}
+
+export const DIFF_KEYS = { prev: { hint: "p or k", aria: "p k Shift+F8" }, next: { hint: "n or j", aria: "n j F8" } };
+export const SEARCH_KEYS = { prev: { hint: "Shift+Enter", aria: "Shift+Enter" }, next: { hint: "Enter", aria: "Enter" } };
+
 interface DiffNavProps {
   onPrev: () => void;
   onNext: () => void;
@@ -11,10 +21,11 @@ interface DiffNavProps {
   /** Singular noun for one stop: "Difference", "Change". */
   noun: string;
   emptyText: string;
+  keys?: { prev: NavKeys; next: NavKeys };
 }
 
-/** Previous / Next buttons with the position counter. Shared by both modes. */
-export function DiffNav({ onPrev, onNext, total, current, noun, emptyText }: DiffNavProps) {
+/** Previous / Next buttons with the position counter. Shared by both modes and by search. */
+export function DiffNav({ onPrev, onNext, total, current, noun, emptyText, keys = DIFF_KEYS }: DiffNavProps) {
   const lower = noun.toLowerCase();
   return (
     <div className="flex items-center gap-2" role="group" aria-label={`${noun} navigation`}>
@@ -26,8 +37,8 @@ export function DiffNav({ onPrev, onNext, total, current, noun, emptyText }: Dif
           onClick={onPrev}
           disabled={total === 0}
           aria-label={`Previous ${lower}`}
-          title={`Previous ${lower} (p or k)`}
-          aria-keyshortcuts="p k Shift+F8"
+          title={`Previous ${lower} (${keys.prev.hint})`}
+          aria-keyshortcuts={keys.prev.aria}
         >
           <Icon name="up" size={14} />
         </Button>
@@ -38,8 +49,8 @@ export function DiffNav({ onPrev, onNext, total, current, noun, emptyText }: Dif
           onClick={onNext}
           disabled={total === 0}
           aria-label={`Next ${lower}`}
-          title={`Next ${lower} (n or j)`}
-          aria-keyshortcuts="n j F8"
+          title={`Next ${lower} (${keys.next.hint})`}
+          aria-keyshortcuts={keys.next.aria}
         >
           <Icon name="down" size={14} />
         </Button>

@@ -6,6 +6,7 @@ import { ChangeRuler } from "./ChangeRuler";
 import { cellAddress, columnName, parseColumnName } from "./columns";
 import { lowerBound } from "./navigation";
 import { useScrollSync } from "./scrollSync";
+import type { SheetHits } from "../worker/protocol";
 
 const ROW_H = 28;
 const COL_W = 144;
@@ -35,6 +36,8 @@ interface DiffGridProps {
   visible: Int32Array;
   /** Column indexes to show, ascending. */
   columns: Int32Array;
+  /** Cells that match the search, or null when there is no search. */
+  hits: SheetHits | null;
   selected: Selection | null;
   onSelect: (s: Selection) => void;
   showFormulas: boolean;
@@ -79,6 +82,7 @@ export function DiffGrid({
   rightSheet,
   visible,
   columns,
+  hits,
   selected,
   onSelect,
   showFormulas,
@@ -108,6 +112,7 @@ export function DiffGrid({
         sheetName={leftSheet}
         grid={left?.grid ?? null}
         other={null}
+        hits={hits?.original ?? null}
         merges={leftMerges}
         scrollRef={leftRef}
         onScroll={onLeftScroll}
@@ -120,6 +125,7 @@ export function DiffGrid({
         sheetName={rightSheet}
         grid={right?.grid ?? null}
         other={left?.grid ?? null}
+        hits={hits?.modified ?? null}
         merges={rightMerges}
         scrollRef={rightRef}
         onScroll={onRightScroll}
@@ -161,6 +167,8 @@ interface PaneProps {
   rows: PackedRows;
   visible: Int32Array;
   columns: Int32Array;
+  /** Matching cell indexes of this side's grid, ascending. */
+  hits: Int32Array | null;
   merges: MergeInfo;
   selected: Selection | null;
   onSelect: (s: Selection) => void;
@@ -200,6 +208,7 @@ function Pane({
   rows,
   visible,
   columns,
+  hits,
   merges,
   selected,
   onSelect,
@@ -272,9 +281,11 @@ function Pane({
     const isFormulaChange = code === CellCode.ChangedFormula || code === CellCode.ChangedBoth;
     let content: ReactNode = null;
     let tip: string | undefined;
+    let isHit = false;
     if (rowIdx >= 0) {
       const key = `${rowIdx}:${col}`;
       const ci = grid ? cellIndex(grid, rowIdx, col) : -1;
+      isHit = hits !== null && ci >= 0 && hits[lowerBound(hits, ci)] === ci;
       const text = grid && ci >= 0 ? displayText(grid, ci, showFormulas) : "";
       const formula = grid && ci >= 0 ? cellFormula(grid, ci) : null;
       tip = `${cellAddress(rowIdx, col)}${text ? `: ${text}` : ""}${formula && !showFormulas ? `\n=${formula}` : ""}`;
@@ -300,8 +311,10 @@ function Pane({
         className={`absolute top-0 h-full cursor-cell truncate border-r border-b border-border/80 px-2 font-mono text-[12.5px] leading-7 ${appearance}
           data-[cell-selected=true]:z-1 data-[cell-selected=true]:outline-2 data-[cell-selected=true]:-outline-offset-2 data-[cell-selected=true]:outline-ring
           data-[merged=true]:bg-[radial-gradient(var(--merge-dot)_1px,transparent_1px)] data-[merged=true]:bg-size-[6px_6px]
+          data-[match=true]:font-semibold data-[match=true]:underline data-[match=true]:decoration-signal data-[match=true]:decoration-2 data-[match=true]:underline-offset-3
           data-[formula=true]:pr-5 data-[formula=true]:after:absolute data-[formula=true]:after:top-0 data-[formula=true]:after:right-1.5 data-[formula=true]:after:font-sans data-[formula=true]:after:text-[11px] data-[formula=true]:after:font-semibold data-[formula=true]:after:text-change data-[formula=true]:after:content-['ƒ']`}
         data-cell-selected={isSel}
+        data-match={isHit}
         data-merged={merges.covered.has(`${rowIdx}:${col}`)}
         data-formula={isFormulaChange && rowIdx >= 0}
         style={{ left: ROWNUM_W + x, width: COL_W }}

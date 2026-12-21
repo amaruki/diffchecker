@@ -6,7 +6,7 @@
 import { useCallback, useEffect } from "react";
 
 /** First index in `arr` whose value is >= x (or arr.length if none). */
-export function lowerBound(arr: Int32Array, x: number): number {
+export function lowerBound(arr: ArrayLike<number>, x: number): number {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
@@ -18,7 +18,7 @@ export function lowerBound(arr: Int32Array, x: number): number {
 }
 
 /** First index in `arr` whose value is > x (or arr.length if none). */
-export function upperBound(arr: Int32Array, x: number): number {
+export function upperBound(arr: ArrayLike<number>, x: number): number {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {

@@ -30,6 +30,7 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 - **Granular comparison options:** Ignore case, trim whitespace, ignore empty cells, and switch between **computed values** and **formula text** (`ƒ` marks formula changes).
 - **Virtualized side-by-side grid:** Synchronized scrolling powered by `@tanstack/react-virtual`, color-coded statuses (green = added, red = removed, yellow = changed with old value struck through), dotted merged-range cells, and an **"Only rows with differences"** filter.
 - **Hidden columns:** **Columns** chooses which columns of a sheet are shown and compared. Show only an ID column and match rows by that key column to list the IDs that were added or removed.
+- **Search:** Search both sides of the current sheet, by displayed text or stored value.
 - **Summary bar & parity view:** Per-sheet and per-type counts (rows, cells, merged ranges) plus a clear **"Matched – no differences found"** state.
 - **Actionable errors:** Clear diagnostics for empty files, non-ZIP files (such as CSV renamed to `.xlsx`), legacy `.xls`, password-protected workbooks, and truncated or malformed archives.
 
@@ -58,6 +59,7 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 | `n` / `j` / `F8` | Jump to next difference |
 | `p` / `k` / `Shift+F8` | Jump to previous difference |
 | Arrow keys | Navigate cells in the spreadsheet diff grid |
+| `Enter` / `Shift+Enter` in the search field | Jump to next / previous match |
 
 ### Privacy & Security
 

@@ -32,7 +32,7 @@ import { useSavedComparisons } from "./ui/SavedComparisons";
 import { SavedWorkbookResult } from "./ui/SavedWorkbookResult";
 import { spreadsheetSample } from "./ui/samples";
 import { DiffWorkerClient } from "./worker/client";
-import type { Side, WorkerResponse } from "./worker/protocol";
+import type { SheetSearch, Side, WorkerResponse } from "./worker/protocol";
 
 const ACCEPTED_EXTENSION = /\.(xlsx|xlsm)$/i;
 
@@ -259,6 +259,11 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   const shown = cmp.status === "done" ? cmp : cmp.status === "running" ? cmp.previous : null;
   // With hidden columns the result view stays, because it holds the control that shows them again.
   const isMatched = !!shown && shown.diff.identical && options.hiddenColumns.length === 0;
+  const onSearch = useCallback(
+    (search: SheetSearch) =>
+      client && !workerError ? client.search(search) : Promise.reject(new Error("The comparison engine is not running.")),
+    [client, workerError],
+  );
   const onHiddenColumnsChange = (sheet: PackedSheetDiff, columns: number[]) =>
     setOptions((o) => ({ ...o, hiddenColumns: setHiddenColumns(o.hiddenColumns, sheet.origName, sheet.modName, columns) }));
   /** Nothing loaded yet: the drop zones fill the page and the options wait. */
@@ -499,6 +504,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
                   stale={cmp.status === "running"}
                   keysEnabled={active && !saved.isOpen}
                   onHiddenColumnsChange={onHiddenColumnsChange}
+                  onSearch={onSearch}
                 />
               ))}
           </section>

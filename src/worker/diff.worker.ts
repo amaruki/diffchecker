@@ -4,16 +4,16 @@
  * Keeps the last parsed workbook per side so option changes re-run only the diff.
  */
 import { diffWorkbooks } from "../core/diffWorkbook";
-import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables } from "../core/pack";
+import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables, type PackedWorkbook } from "../core/pack";
 import { parseWorkbook } from "../core/parse";
-import type { WorkbookData } from "../core/types";
+import { searchGrid } from "../core/searchGrid";
 import { WorkbookParseError } from "../core/xlsx/limits";
-import type { Side, WorkerRequest, WorkerResponse } from "./protocol";
+import type { SearchResponse, Side, WorkerRequest, WorkerResponse } from "./protocol";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-const books: Partial<Record<Side, WorkbookData>> = {};
+const books: Partial<Record<Side, PackedWorkbook>> = {};
 
-function reply(msg: WorkerResponse, transfer: Transferable[] = []): void {
+function reply(msg: WorkerResponse | SearchResponse, transfer: Transferable[] = []): void {
   scope.postMessage(msg, transfer);
 }
 
@@ -28,7 +28,7 @@ async function handleLoad(req: Extract<WorkerRequest, { type: "load" }>): Promis
   delete books[req.side];
   try {
     const wb = await parseWorkbook(req.buffer, req.fileName);
-    books[req.side] = viewWorkbook(wb);
+    books[req.side] = wb;
     const copy = copyWorkbook(wb);
     reply(
       { type: "loaded", id: req.id, side: req.side, workbook: copy, parseMs: performance.now() - started },
@@ -48,10 +48,24 @@ function handleDiff(req: Extract<WorkerRequest, { type: "diff" }>): void {
     return;
   }
   try {
-    const diff = packWorkbookDiff(diffWorkbooks(original, modified, req.options));
+    const diff = packWorkbookDiff(diffWorkbooks(viewWorkbook(original), viewWorkbook(modified), req.options));
     reply({ type: "diffed", id: req.id, diff, diffMs: performance.now() - started }, diffTransferables(diff));
   } catch (err) {
     reply({ type: "diff-error", id: req.id, message: messageOf(err) });
+  }
+}
+
+function handleSearch({ id, search }: Extract<WorkerRequest, { type: "search" }>): void {
+  try {
+    const hitsIn = (side: Side, index: number): Int32Array<ArrayBuffer> => {
+      const sheet = books[side]?.sheets[index];
+      return sheet ? searchGrid(sheet.grid, search) : new Int32Array(0);
+    };
+    const original = hitsIn("original", search.origIndex);
+    const modified = hitsIn("modified", search.modIndex);
+    reply({ type: "searched", id, hits: { original, modified } }, [original.buffer, modified.buffer]);
+  } catch (err) {
+    reply({ type: "search-error", id, message: messageOf(err) });
   }
 }
 
@@ -73,6 +87,9 @@ async function handle(req: WorkerRequest): Promise<void> {
       break;
     case "diff":
       handleDiff(req);
+      break;
+    case "search":
+      handleSearch(req);
       break;
     case "swap":
       handleSwap();

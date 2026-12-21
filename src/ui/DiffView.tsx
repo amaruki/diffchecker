@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hiddenColumnsOf } from "../core/hiddenColumns";
 import { cellIndex, cellText, ROW_STATUS, type PackedSheet, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
 import type { DiffOptions } from "../core/types";
+import type { SheetHits, SheetSearch } from "../worker/protocol";
 import { CellDetail } from "./CellDetail";
 import { ColumnPicker } from "./ColumnPicker";
 import { DiffGrid, type DiffGridHandle, type Selection } from "./DiffGrid";
 import { DiffNav } from "./DiffNav";
 import { useDiffNavigation } from "./navigation";
+import { stopAt, stopKey, useSearchStops, useSheetSearch } from "./sheetSearch";
+import { SheetSearchBar } from "./SheetSearchBar";
 import { SummaryBar } from "./SummaryBar";
 import { rowDiffCount, sheetTitle } from "./summary";
 
@@ -24,6 +27,7 @@ interface DiffViewProps {
   /** False while the spreadsheet mode is hidden or a modal is open: keyboard shortcuts stay off. */
   keysEnabled: boolean;
   onHiddenColumnsChange: (sheet: PackedSheetDiff, columns: number[]) => void;
+  onSearch: (search: SheetSearch) => Promise<SheetHits>;
 }
 
 const SAME = ROW_STATUS.indexOf("same");
@@ -76,9 +80,11 @@ export function DiffView({
   stale = false,
   keysEnabled,
   onHiddenColumnsChange,
+  onSearch,
 }: DiffViewProps) {
   const [active, setActive] = useState(() => initialSheet(diff));
   const [selected, setSelected] = useState<Selection | null>(null);
+  const [searchText, setSearchText] = useState("");
   const gridRef = useRef<DiffGridHandle>(null);
 
   // A new diff (options changed) may have fewer sheets; keep the active index valid.
@@ -126,6 +132,21 @@ export function DiffView({
   const { next, prev, current: currentDiff } = useDiffNavigation(positions, currentPos, goTo, keysEnabled);
   const onDiffRow = currentDiff >= 0;
 
+  const showFormulas = options.compareMode === "formulas";
+  const search = useSheetSearch(onSearch, {
+    query: searchText.trim(),
+    origIndex: sheet.origIndex,
+    modIndex: sheet.modIndex,
+    hidden,
+    formulas: showFormulas,
+  });
+  const stops = useSearchStops(search, sheet.rows, visible, left?.grid ?? null, right?.grid ?? null);
+  const goToMatch = (stop: number) => {
+    const { visibleRow, col } = stopAt(stop);
+    setSelected({ k: visible[visibleRow]!, col });
+    gridRef.current?.reveal(visibleRow, col);
+  };
+
   const selectSheet = (i: number) => {
     setActive(i);
     setSelected(null);
@@ -170,6 +191,14 @@ export function DiffView({
           })}
         </nav>
         <div className="flex min-w-0 flex-wrap items-center gap-2 pb-1.5">
+          <SheetSearchBar
+            text={searchText}
+            onTextChange={setSearchText}
+            state={search}
+            stops={stops}
+            current={visibleSelection ? stopKey(currentPos, visibleSelection.col) : -1}
+            onGoTo={goToMatch}
+          />
           <ColumnPicker
             key={active}
             columnCount={sheet.colCount}
@@ -210,9 +239,10 @@ export function DiffView({
           rightSheet={sheet.modName ?? "(sheet not present)"}
           visible={visible}
           columns={columns}
+          hits={search.status === "done" ? search.hits : null}
           selected={visibleSelection}
           onSelect={setSelected}
-          showFormulas={options.compareMode === "formulas"}
+          showFormulas={showFormulas}
         />
       )}
 
