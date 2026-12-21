@@ -2,7 +2,7 @@ import { alignByIndex, alignByKey, alignBySequence, type KeyedRowRef, type RowPa
 import { cyrb53 } from "./hash";
 import { cellSignature, formulaSignature, isAbsent, keyOf, rowSignature, valueSignature } from "./normalize";
 import { forEachPresent } from "./sparse";
-import type { AlignedRow, Cell, CellDiff, ChangeKind, DiffCounts, DiffOptions, Row, SheetData } from "./types";
+import type { AlignedRow, Cell, CellDiff, CellStatus, ChangeKind, DiffCounts, DiffOptions, Row, SheetData } from "./types";
 
 export interface SheetContentDiff {
   colCount: number;
@@ -73,12 +73,25 @@ function presentEntries(row: Row | undefined, opts: DiffOptions): Array<{ col: n
   return out;
 }
 
+/**
+ * CellDiffs are immutable and only (column, status, kind) distinguishes them, so equal ones are
+ * shared: two unrelated workbooks produce one entry per cell, which is millions of objects.
+ */
+const cellDiffs = new Map<string, CellDiff[]>();
+
+function cellDiff(col: number, status: CellStatus, kind?: ChangeKind): CellDiff {
+  const group = kind ?? status;
+  let byCol = cellDiffs.get(group);
+  if (!byCol) cellDiffs.set(group, (byCol = []));
+  return (byCol[col] ??= kind === undefined ? { col, status } : { col, status, kind });
+}
+
 /** Every present cell of a one-sided row, with the given status. */
 function oneSidedCells(row: Row | undefined, status: "added" | "removed", opts: DiffOptions): CellDiff[] {
   const cells: CellDiff[] = [];
   if (!row) return cells;
   forEachPresent(row, (cell, col) => {
-    if (!isAbsent(cell, opts)) cells.push({ col, status });
+    if (!isAbsent(cell, opts)) cells.push(cellDiff(col, status));
   });
   return cells;
 }
@@ -95,15 +108,15 @@ export function diffRowCells(a: Row | undefined, b: Row | undefined, opts: DiffO
     const right = eb[j];
     if (left && right && left.col === right.col) {
       if (cellSignature(left.cell, opts) !== cellSignature(right.cell, opts)) {
-        cells.push({ col: left.col, status: "changed", kind: changeKind(left.cell, right.cell, opts) });
+        cells.push(cellDiff(left.col, "changed", changeKind(left.cell, right.cell, opts)));
       }
       i++;
       j++;
     } else if (left && (!right || left.col < right.col)) {
-      cells.push({ col: left.col, status: "removed" });
+      cells.push(cellDiff(left.col, "removed"));
       i++;
     } else if (right) {
-      cells.push({ col: right.col, status: "added" });
+      cells.push(cellDiff(right.col, "added"));
       j++;
     }
   }
