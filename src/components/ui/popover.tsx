@@ -1,0 +1,28 @@
+import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { cn } from "@/lib/utils";
+
+export function Popover(props: PopoverPrimitive.Root.Props) {
+  return <PopoverPrimitive.Root data-slot="popover" {...props} />;
+}
+
+export function PopoverTrigger(props: PopoverPrimitive.Trigger.Props) {
+  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />;
+}
+
+export function PopoverContent({ className, ...props }: PopoverPrimitive.Popup.Props) {
+  return (
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Positioner align="end" sideOffset={6} collisionPadding={8} className="z-50">
+        <PopoverPrimitive.Popup
+          data-slot="popover-content"
+          className={cn("max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-card text-foreground shadow-lg outline-none", className)}
+          {...props}
+        />
+      </PopoverPrimitive.Positioner>
+    </PopoverPrimitive.Portal>
+  );
+}
+
+export function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
+  return <PopoverPrimitive.Title data-slot="popover-title" className={cn("text-[13px] font-medium", className)} {...props} />;
+}

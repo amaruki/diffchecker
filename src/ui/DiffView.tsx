@@ -1,9 +1,11 @@
 import { Badge } from "@/components/ui/badge";
 import { resultLayout, resultPlaceholder } from "./styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ROW_STATUS, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
+import { hiddenColumnsOf } from "../core/hiddenColumns";
+import { cellIndex, cellText, ROW_STATUS, type PackedSheet, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
 import type { DiffOptions } from "../core/types";
 import { CellDetail } from "./CellDetail";
+import { ColumnPicker } from "./ColumnPicker";
 import { DiffGrid, type DiffGridHandle, type Selection } from "./DiffGrid";
 import { DiffNav } from "./DiffNav";
 import { useDiffNavigation } from "./navigation";
@@ -21,6 +23,7 @@ interface DiffViewProps {
   stale?: boolean;
   /** False while the spreadsheet mode is hidden or a modal is open: keyboard shortcuts stay off. */
   keysEnabled: boolean;
+  onHiddenColumnsChange: (sheet: PackedSheetDiff, columns: number[]) => void;
 }
 
 const SAME = ROW_STATUS.indexOf("same");
@@ -42,6 +45,17 @@ function diffPositions(sheet: PackedSheetDiff, visible: Int32Array): Int32Array 
   return Int32Array.from(out);
 }
 
+function shownColumns(colCount: number, hidden: readonly number[]): Int32Array {
+  const skipped = new Set(hidden);
+  // An empty sheet still shows column A, so the grid has a header.
+  return Int32Array.from(Array.from({ length: Math.max(colCount, 1) }, (_, c) => c).filter((c) => !skipped.has(c)));
+}
+
+function headerText(sheet: PackedSheet | null, column: number): string {
+  const i = sheet ? cellIndex(sheet.grid, 0, column) : -1;
+  return sheet && i >= 0 ? cellText(sheet.grid, i) : "";
+}
+
 function firstDiffCol(sheet: PackedSheetDiff, k: number): number {
   const p = sheet.rows.cellPtr[k]!;
   return p < sheet.rows.cellPtr[k + 1]! ? sheet.rows.cellCol[p]! : 0;
@@ -52,7 +66,17 @@ function initialSheet(diff: PackedWorkbookDiff): number {
   return i === -1 ? 0 : i;
 }
 
-export function DiffView({ diff, original, modified, options, onlyDiffs, diffMs, stale = false, keysEnabled }: DiffViewProps) {
+export function DiffView({
+  diff,
+  original,
+  modified,
+  options,
+  onlyDiffs,
+  diffMs,
+  stale = false,
+  keysEnabled,
+  onHiddenColumnsChange,
+}: DiffViewProps) {
   const [active, setActive] = useState(() => initialSheet(diff));
   const [selected, setSelected] = useState<Selection | null>(null);
   const gridRef = useRef<DiffGridHandle>(null);
@@ -67,6 +91,8 @@ export function DiffView({ diff, original, modified, options, onlyDiffs, diffMs,
   const left = sheet.origIndex >= 0 ? (original.sheets[sheet.origIndex] ?? null) : null;
   const right = sheet.modIndex >= 0 ? (modified.sheets[sheet.modIndex] ?? null) : null;
   const visible = useMemo(() => visibleRows(sheet, onlyDiffs), [sheet, onlyDiffs]);
+  const hidden = hiddenColumnsOf(options.hiddenColumns, sheet.origName, sheet.modName);
+  const columns = useMemo(() => shownColumns(sheet.colCount, hidden), [sheet, hidden]);
   const positions = useMemo(() => diffPositions(sheet, visible), [sheet, visible]);
 
   /** Visible position of the selected row, or -1 when hidden by the filter. */
@@ -107,8 +133,8 @@ export function DiffView({ diff, original, modified, options, onlyDiffs, diffMs,
 
   return (
     <section className={`${resultLayout} data-[stale=true]:opacity-75`} data-stale={stale}>
-      <div className="min-w-0 shrink-0 border-b border-border">
-        <nav className="workbench-scroll -mb-px flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Sheets">
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border">
+        <nav className="workbench-scroll -mb-px flex min-w-0 flex-1 basis-48 items-center gap-1 overflow-x-auto" aria-label="Sheets">
           {diff.sheets.map((s, i) => {
             const n = rowDiffCount(s.counts);
             const isActive = i === active;
@@ -143,6 +169,15 @@ export function DiffView({ diff, original, modified, options, onlyDiffs, diffMs,
             );
           })}
         </nav>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 pb-1.5">
+          <ColumnPicker
+            key={active}
+            columnCount={sheet.colCount}
+            header={(c) => headerText(right, c) || headerText(left, c)}
+            hidden={hidden}
+            onChange={(next) => onHiddenColumnsChange(sheet, next)}
+          />
+        </div>
       </div>
 
       <SummaryBar
@@ -174,6 +209,7 @@ export function DiffView({ diff, original, modified, options, onlyDiffs, diffMs,
           rightFile={modified.fileName}
           rightSheet={sheet.modName ?? "(sheet not present)"}
           visible={visible}
+          columns={columns}
           selected={visibleSelection}
           onSelect={setSelected}
           showFormulas={options.compareMode === "formulas"}

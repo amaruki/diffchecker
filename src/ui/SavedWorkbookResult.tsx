@@ -69,6 +69,7 @@ function SavedSettings({ options }: { options: WorkbookReport["options"] }) {
     options.trimWhitespace && "Leading and trailing spaces",
     options.ignoreEmpty && "Empty cells",
   ].filter(Boolean);
+  const hidden = options.hiddenColumns.map(({ sheet, columns }) => `${sheet}: ${columns.map(columnName).join(", ")}`);
 
   return (
     <details className="text-xs">
@@ -80,6 +81,12 @@ function SavedSettings({ options }: { options: WorkbookReport["options"] }) {
         <dd className="text-foreground">{options.compareMode === "values" ? "Computed values" : "Formulas"}</dd>
         <dt>Ignore differences in</dt>
         <dd className="text-foreground">{ignores.join(", ") || "None"}</dd>
+        {hidden.length > 0 && (
+          <>
+            <dt>Hidden columns</dt>
+            <dd className="text-foreground wrap-anywhere">{hidden.join("; ")}</dd>
+          </>
+        )}
       </dl>
     </details>
   );

@@ -4,6 +4,7 @@
  *  - Strict production CSP in dist/index.html (no inline scripts) and HTTP CSP on worker scripts
  *  - Zero console errors, zero uncaught exceptions, zero CSP violations
  *  - Theme switcher, Spreadsheet sample diff, Grid keyboard navigation, Settings toggle,
+ *    hidden columns,
  *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, and Text/JSON sample diff
  */
 import { spawn, type Subprocess } from "bun";
@@ -248,7 +249,16 @@ try {
   );
   assert(afterArrowCell !== initialCell, `ArrowRight should move cell selection (stayed on ${initialCell})`);
 
-  // 5. Save result -> open Saved dialog -> open report -> Back -> reopen Saved -> 2-step Delete
+  // 5. Hide a column
+  const headers = `[...document.querySelectorAll('[data-column]')].map(h => h.textContent).join()`;
+  assert((await cdp.eval<string>(headers)).includes("B"), "Column B should show before it is hidden");
+  await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Columns')`, "Columns button");
+  await cdp.waitFor(`document.querySelector('[data-slot="popover-content"] button[aria-label="Only column A"]')`, "column list");
+  await cdp.clickRequired(`document.querySelector('button[aria-label="Only column A"]')`, "Only column A button");
+  await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Apply')`, "Apply button");
+  await cdp.waitFor(`${headers} === 'A,A'`, "only column A in both panes");
+
+  // 6. Save result -> open Saved dialog -> open report -> Back -> reopen Saved -> 2-step Delete
   await cdp.clickRequired(
     `[...document.querySelectorAll('button')].find(b => /Save result/i.test(b.textContent || ''))`,
     "Save result button",
@@ -288,7 +298,7 @@ try {
   );
   await cdp.clickRequired(`document.querySelector('dialog[open] button[aria-label="Close saved comparisons"]')`, "Close dialog button");
 
-  // 6. Switch to Text & JSON mode, load JSON sample, verify structural changes
+  // 7. Switch to Text & JSON mode, load JSON sample, verify structural changes
   await cdp.clickRequired(`document.querySelectorAll('[role="tab"]')[1]`, "Text & JSON tab");
   await cdp.clickRequired(
     `[...document.querySelectorAll('button')].find(b => /JSON sample/i.test(b.textContent || ''))`,
@@ -300,7 +310,7 @@ try {
   );
 
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
-  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Save/Report/Delete, and Text/JSON verified with 0 errors.");
+  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Hidden columns, Save/Report/Delete, and Text/JSON verified with 0 errors.");
 } finally {
   cdp?.close();
   chrome?.kill();

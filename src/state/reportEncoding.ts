@@ -46,7 +46,24 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
-export function isDiffOptions(value: unknown): value is DiffOptions {
+/** Options as saved. Comparisons saved before columns could be hidden have no `hiddenColumns`. */
+export type StoredDiffOptions = Omit<DiffOptions, "hiddenColumns"> & Partial<Pick<DiffOptions, "hiddenColumns">>;
+type StoredWorkbookReport = Omit<WorkbookReport, "options"> & { options: StoredDiffOptions };
+
+function isHiddenColumns(value: unknown): value is DiffOptions["hiddenColumns"] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        typeof entry.sheet === "string" &&
+        Array.isArray(entry.columns) &&
+        entry.columns.every((c, i, all) => isNonNegInt(c) && c <= MAX_COLUMN_INDEX && (i === 0 || c > all[i - 1])),
+    )
+  );
+}
+
+export function isDiffOptions(value: unknown): value is StoredDiffOptions {
   if (!isRecord(value)) return false;
   return (
     (value.rowMatching === "aligned" || value.rowMatching === "index" || value.rowMatching === "key") &&
@@ -55,11 +72,12 @@ export function isDiffOptions(value: unknown): value is DiffOptions {
     (value.compareMode === "values" || value.compareMode === "formulas") &&
     typeof value.ignoreCase === "boolean" &&
     typeof value.trimWhitespace === "boolean" &&
-    typeof value.ignoreEmpty === "boolean"
+    typeof value.ignoreEmpty === "boolean" &&
+    (value.hiddenColumns === undefined || isHiddenColumns(value.hiddenColumns))
   );
 }
 
-export function sanitizeDiffOptions(options: DiffOptions): DiffOptions {
+export function sanitizeDiffOptions(options: StoredDiffOptions): DiffOptions {
   return {
     rowMatching: options.rowMatching,
     keyColumn: options.keyColumn,
@@ -67,6 +85,7 @@ export function sanitizeDiffOptions(options: DiffOptions): DiffOptions {
     ignoreCase: options.ignoreCase,
     trimWhitespace: options.trimWhitespace,
     ignoreEmpty: options.ignoreEmpty,
+    hiddenColumns: (options.hiddenColumns ?? []).map(({ sheet, columns }) => ({ sheet, columns: [...columns] })),
   };
 }
 
@@ -127,7 +146,7 @@ function isReportChange(value: unknown): value is ReportChange {
   );
 }
 
-export function isValidWorkbookReport(value: unknown): value is WorkbookReport {
+export function isValidWorkbookReport(value: unknown): value is StoredWorkbookReport {
   if (!isRecord(value)) return false;
   if (value.version !== 1) return false;
   if (typeof value.originalName !== "string" || typeof value.modifiedName !== "string") return false;
@@ -234,5 +253,5 @@ export async function decodeWorkbookReport(
   if (!isValidWorkbookReport(report)) {
     throw new Error("This saved workbook result uses an unsupported or corrupted format.");
   }
-  return report;
+  return { ...report, options: sanitizeDiffOptions(report.options) };
 }

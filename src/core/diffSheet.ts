@@ -1,5 +1,6 @@
 import { alignByIndex, alignByKey, alignBySequence, type KeyedRowRef, type RowPair, type RowRef } from "./align";
 import { cyrb53 } from "./hash";
+import { withoutColumns } from "./hiddenColumns";
 import { cellSignature, formulaSignature, isAbsent, keyOf, rowSignature, valueSignature } from "./normalize";
 import { forEachPresent } from "./sparse";
 import type { AlignedRow, Cell, CellDiff, CellStatus, ChangeKind, DiffCounts, DiffOptions, Row, SheetData } from "./types";
@@ -133,11 +134,19 @@ function changeKind(a: Cell, b: Cell, opts: DiffOptions): ChangeKind {
 /**
  * Diff the contents of two sheets. Pass null for a side that does not exist
  * (added or removed sheet); every row of the other side is then added/removed.
+ * Cells in the `hidden` columns take no part, except that the key column still matches rows.
  */
-export function diffSheetContents(orig: SheetData | null, mod: SheetData | null, opts: DiffOptions): SheetContentDiff {
+export function diffSheetContents(
+  origSheet: SheetData | null,
+  modSheet: SheetData | null,
+  opts: DiffOptions,
+  hidden: readonly number[] = [],
+): SheetContentDiff {
+  const orig = origSheet && withoutColumns(origSheet, hidden);
+  const mod = modSheet && withoutColumns(modSheet, hidden);
   const pa = prepare(orig, opts);
   const pb = prepare(mod, opts);
-  const pairs = align(orig, mod, pa.refs, pb.refs, opts);
+  const pairs = align(origSheet, modSheet, pa.refs, pb.refs, opts);
   const counts = emptyCounts();
   const rows: AlignedRow[] = new Array(pairs.length);
 

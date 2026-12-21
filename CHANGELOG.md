@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Hidden columns:** **Columns** above the spreadsheet result chooses which columns of a sheet are shown and compared. Differences in hidden columns are ignored, so showing only an ID column leaves only ID differences. With **Key column** row matching, these are the added and removed IDs.
+
 ### Changed
 
 - **Large workbooks:** `.xlsx` files now stream into a compact grid instead of an object per cell. The limits rise from 350 MB to 2 GB of expanded data and from 2,000,000 to 15,000,000 cells per workbook. This needs a browser with `DecompressionStream("deflate-raw")`: Chrome 103, Firefox 113, Safari 16.4, or later.

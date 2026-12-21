@@ -1,5 +1,6 @@
 import { diffSheetContents, emptyCounts, hasDifferences } from "./diffSheet";
 import { cyrb53 } from "./hash";
+import { hiddenColumnsOf } from "./hiddenColumns";
 import { rowSignature } from "./normalize";
 import type { DiffCounts, DiffOptions, SheetData, SheetDiff, SheetStatus, WorkbookData, WorkbookDiff } from "./types";
 
@@ -123,7 +124,7 @@ export function diffWorkbooks(orig: WorkbookData, mod: WorkbookData, opts: DiffO
   const sheets: SheetDiff[] = pairs.map((p) => {
     const a = p.origIndex === -1 ? null : orig.sheets[p.origIndex]!;
     const b = p.modIndex === -1 ? null : mod.sheets[p.modIndex]!;
-    const content = diffSheetContents(a, b, opts);
+    const content = diffSheetContents(a, b, opts, hiddenColumnsOf(opts.hiddenColumns, a?.name ?? null, b?.name ?? null));
     addCounts(totals, content.counts);
     if (p.status === "added") totals.addedSheets++;
     if (p.status === "removed") totals.removedSheets++;

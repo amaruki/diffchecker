@@ -15,6 +15,8 @@ import {
   panel,
 } from "./ui/styles";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { setHiddenColumns } from "./core/hiddenColumns";
+import type { PackedSheetDiff } from "./core/pack";
 import { DEFAULT_OPTIONS, type DiffOptions } from "./core/types";
 import { MAX_WORKBOOK_BYTES } from "./core/xlsx/limits";
 import { captureWorkbookReport, summarizeWorkbook, type WorkbookReport } from "./core/workbookReport";
@@ -35,6 +37,9 @@ import type { Side, WorkerResponse } from "./worker/protocol";
 const ACCEPTED_EXTENSION = /\.(xlsx|xlsm)$/i;
 
 const slotName = (slot: SlotState): string | null => (slot.status === "empty" ? null : slot.fileName);
+
+/** What a load means for the options: `newPair` drops the hidden columns, `restored` brings its own options. */
+type LoadIntent = { kind: "sameSettings" } | { kind: "newPair" } | { kind: "restored"; options: DiffOptions; onlyDiffs: boolean };
 
 /** The .xlsx comparison mode. Stays mounted while hidden so loaded files survive a mode switch. */
 export function SpreadsheetMode({ active }: { active: boolean }) {
@@ -102,12 +107,15 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
     return () => clearTimeout(timer);
   }, [isBusy]);
 
+  /** Hidden columns describe the sheets of one pair; on unrelated files they would silently skip data. */
+  const showAllColumns = useCallback(() => setOptions((o) => (o.hiddenColumns.length === 0 ? o : { ...o, hiddenColumns: [] })), []);
+
   /**
    * Read every file first, then mark all sides as parsing in the same tick. Marking one side
    * before the other file is read would let a fast parse compare the new Original with the old Modified.
    */
   const loadFiles = useCallback(
-    async (entries: Array<[Side, File]>, restored?: { options: DiffOptions; onlyDiffs: boolean }) => {
+    async (entries: Array<[Side, File]>, intent: LoadIntent) => {
       if (!client || workerError) return;
       setSavedResult(null);
       const read = await Promise.all(
@@ -132,12 +140,15 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
       );
       const current = read.filter(({ side, version }) => readVersion.current[side] === version);
       if (current.length === 0) return;
-      if (restored) {
+      // Change options in the same tick as the files, or the old pair would be compared once more.
+      if (intent.kind === "restored") {
         if (current.length !== read.length) return;
-        setOptions(restored.options);
-        setOnlyDiffs(restored.onlyDiffs);
+        setOptions(intent.options);
+        setOnlyDiffs(intent.onlyDiffs);
+      } else if (intent.kind === "newPair") {
+        showAllColumns();
       }
-      setLoadedFromHistory(!!restored);
+      setLoadedFromHistory(intent.kind === "restored");
       for (const entry of current) {
         const { side, name } = entry;
         if ("buffer" in entry) {
@@ -148,7 +159,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
         }
       }
     },
-    [client, workerError],
+    [client, workerError, showAllColumns],
   );
 
   /** Dropping or choosing two files at once fills both slots in order. */
@@ -156,18 +167,22 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
     (side: Side, files: File[]) => {
       const [first, second] = files;
       if (first && second) {
-        void loadFiles([
-          ["original", first],
-          ["modified", second],
-        ]);
+        void loadFiles(
+          [
+            ["original", first],
+            ["modified", second],
+          ],
+          { kind: "newPair" },
+        );
       } else if (first) {
-        void loadFiles([[side, first]]);
+        void loadFiles([[side, first]], { kind: "sameSettings" });
       }
     },
     [loadFiles],
   );
 
   const onClear = (side: Side) => {
+    if (state[side === "original" ? "modified" : "original"].status === "empty") showAllColumns();
     readVersion.current[side]++;
     setLoadedFromHistory(false);
     if (!workerError) client?.clear(side);
@@ -190,25 +205,29 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
       readVersion.current.modified++;
       if (state.original.status !== "empty") dispatch({ type: "FILE_CLEARED", side: "original" });
       if (state.modified.status !== "empty") dispatch({ type: "FILE_CLEARED", side: "modified" });
+      if (toReload.length === 0) showAllColumns();
       pendingReloadRef.current = toReload.length > 0 ? toReload : null;
       setWorkerError(null);
       setSlowRun(false);
       setWorkerGeneration((g) => g + 1);
     },
-    [state.original, state.modified],
+    [state.original, state.modified, showAllColumns],
   );
 
   useEffect(() => {
     if (!client || workerError || !pendingReloadRef.current) return;
     const entries = pendingReloadRef.current;
     pendingReloadRef.current = null;
-    void loadFiles(entries);
+    void loadFiles(entries, { kind: "sameSettings" });
   }, [client, workerError, loadFiles]);
 
   /** "New comparison…": two files replace both sides; one file starts a new pair as Original. */
   const startNewPair = (files: File[]) => {
     if (files.length === 0) return;
-    if (files.length === 1) onClear("modified");
+    if (files.length === 1) {
+      onClear("modified");
+      showAllColumns();
+    }
     onFiles("original", files);
   };
 
@@ -238,6 +257,10 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
 
   const cmp = state.comparison;
   const shown = cmp.status === "done" ? cmp : cmp.status === "running" ? cmp.previous : null;
+  // With hidden columns the result view stays, because it holds the control that shows them again.
+  const isMatched = !!shown && shown.diff.identical && options.hiddenColumns.length === 0;
+  const onHiddenColumnsChange = (sheet: PackedSheetDiff, columns: number[]) =>
+    setOptions((o) => ({ ...o, hiddenColumns: setHiddenColumns(o.hiddenColumns, sheet.origName, sheet.modName, columns) }));
   /** Nothing loaded yet: the drop zones fill the page and the options wait. */
   const intake = !savedResult && state.original.status === "empty" && state.modified.status === "empty";
   const originalSource = state.original.status === "ready" ? state.original.source : undefined;
@@ -269,7 +292,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
         ["original", snapshot.original],
         ["modified", snapshot.modified],
       ],
-      snapshot,
+      { kind: "restored", options: snapshot.options, onlyDiffs: snapshot.onlyDiffs },
     );
   };
 
@@ -462,7 +485,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
             {shown &&
               origWb &&
               modWb &&
-              (shown.diff.identical ? (
+              (isMatched ? (
                 <MatchedState summary={summarizeWorkbook(shown.diff, origWb, modWb, options)} />
               ) : (
                 <DiffView
@@ -475,6 +498,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
                   diffMs={shown.diffMs}
                   stale={cmp.status === "running"}
                   keysEnabled={active && !saved.isOpen}
+                  onHiddenColumnsChange={onHiddenColumnsChange}
                 />
               ))}
           </section>

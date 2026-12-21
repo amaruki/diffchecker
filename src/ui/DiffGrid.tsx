@@ -33,6 +33,8 @@ interface DiffGridProps {
   rightSheet: string;
   /** Aligned row indexes to show, in order. */
   visible: Int32Array;
+  /** Column indexes to show, ascending. */
+  columns: Int32Array;
   selected: Selection | null;
   onSelect: (s: Selection) => void;
   showFormulas: boolean;
@@ -76,6 +78,7 @@ export function DiffGrid({
   rightFile,
   rightSheet,
   visible,
+  columns,
   selected,
   onSelect,
   showFormulas,
@@ -90,11 +93,11 @@ export function DiffGrid({
 
   useImperativeHandle(ref, () => ({
     reveal(v, col) {
-      if (leftRef.current) revealCell(leftRef.current, v, col);
+      if (leftRef.current) revealCell(leftRef.current, v, lowerBound(columns, col));
     },
   }));
 
-  const common = { rows: sheet.rows, visible, colCount: Math.max(sheet.colCount, 1), selected, onSelect, showFormulas };
+  const common = { rows: sheet.rows, visible, columns, selected, onSelect, showFormulas };
   return (
     <div className={paneLayout}>
       <Pane
@@ -126,13 +129,14 @@ export function DiffGrid({
   );
 }
 
-function revealCell(el: HTMLDivElement, row: number, col: number) {
+/** `position` counts the shown columns from the left; it is not a column index. */
+function revealCell(el: HTMLDivElement, row: number, position: number) {
   const rowTop = row * ROW_H;
   const viewHeight = el.clientHeight - HEADER_H;
   if (rowTop < el.scrollTop || rowTop + ROW_H > el.scrollTop + viewHeight) {
     el.scrollTop = Math.max(0, rowTop - viewHeight / 2 + ROW_H / 2);
   }
-  const colLeft = col * COL_W;
+  const colLeft = position * COL_W;
   const viewWidth = el.clientWidth - ROWNUM_W;
   if (colLeft < el.scrollLeft || colLeft + COL_W > el.scrollLeft + viewWidth) {
     el.scrollLeft = Math.max(0, colLeft - viewWidth / 2 + COL_W / 2);
@@ -156,7 +160,7 @@ interface PaneProps {
   other: PackedGrid | null;
   rows: PackedRows;
   visible: Int32Array;
-  colCount: number;
+  columns: Int32Array;
   merges: MergeInfo;
   selected: Selection | null;
   onSelect: (s: Selection) => void;
@@ -195,7 +199,7 @@ function Pane({
   other,
   rows,
   visible,
-  colCount,
+  columns,
   merges,
   selected,
   onSelect,
@@ -212,7 +216,7 @@ function Pane({
   });
   const colV = useVirtualizer({
     horizontal: true,
-    count: colCount,
+    count: columns.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => COL_W,
     overscan: 1,
@@ -229,7 +233,7 @@ function Pane({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.altKey || event.shiftKey || visible.length === 0) return;
+    if (event.altKey || event.shiftKey || visible.length === 0 || columns.length === 0) return;
     const el = event.currentTarget;
     const index = selected ? lowerBound(visible, selected.k) : -1;
     const hasSelection = index >= 0 && index < visible.length && visible[index] === selected?.k;
@@ -239,11 +243,11 @@ function Pane({
       const curRow = hasSelection ? index : Math.min(visible.length - 1, Math.floor(el.scrollTop / ROW_H));
       const jumpDoc = event.ctrlKey || event.metaKey;
       const row = jumpDoc ? (event.key === "Home" ? 0 : visible.length - 1) : curRow;
-      const col = event.key === "Home" ? 0 : colCount - 1;
+      const position = event.key === "Home" ? 0 : columns.length - 1;
       const k = visible[row];
       if (k === undefined) return;
-      onSelect({ k, col });
-      revealCell(el, row, col);
+      onSelect({ k, col: columns[position]! });
+      revealCell(el, row, position);
       return;
     }
 
@@ -251,11 +255,14 @@ function Pane({
     if (!move || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     const row = Math.min(visible.length - 1, Math.max(0, hasSelection ? index + move[0] : Math.floor(el.scrollTop / ROW_H)));
-    const col = Math.min(colCount - 1, Math.max(0, hasSelection && selected ? selected.col + move[1] : Math.floor(el.scrollLeft / COL_W)));
+    const position = Math.min(
+      columns.length - 1,
+      Math.max(0, hasSelection && selected ? lowerBound(columns, selected.col) + move[1] : Math.floor(el.scrollLeft / COL_W)),
+    );
     const k = visible[row];
     if (k === undefined) return;
-    onSelect({ k, col });
-    revealCell(el, row, col);
+    onSelect({ k, col: columns[position]! });
+    revealCell(el, row, position);
   };
 
   const renderCell = (k: number, rowIdx: number, col: number, x: number): ReactNode => {
@@ -338,12 +345,13 @@ function Pane({
             <div className="sticky left-0 z-10 h-full border-r border-border bg-surface-subtle" style={{ width: ROWNUM_W }} />
             {vCols.map((c) => (
               <div
-                key={c.index}
+                key={columns[c.index]}
                 className="absolute top-0 grid h-full place-items-center border-r border-border/80 font-mono text-[11px] font-medium text-muted-foreground data-[selected=true]:bg-signal-subtle data-[selected=true]:font-semibold data-[selected=true]:text-signal"
-                data-selected={selected?.col === c.index}
+                data-column={columns[c.index]}
+                data-selected={selected?.col === columns[c.index]}
                 style={{ left: ROWNUM_W + c.start, width: COL_W }}
               >
-                {columnName(c.index)}
+                {columnName(columns[c.index]!)}
               </div>
             ))}
           </div>
@@ -367,7 +375,7 @@ function Pane({
                 >
                   {rowIdx >= 0 ? rowIdx + 1 : ""}
                 </div>
-                {vCols.map((c) => renderCell(k, rowIdx, c.index, c.start))}
+                {vCols.map((c) => renderCell(k, rowIdx, columns[c.index]!, c.start))}
               </div>
             );
           })}

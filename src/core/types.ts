@@ -50,6 +50,12 @@ export type RowMatching = "aligned" | "index" | "key";
 /** values = compare computed values; formulas = compare the formula when a cell has one. */
 export type CompareMode = "values" | "formulas";
 
+/** Columns the user hid in one sheet, as 0-based indexes sorted ascending. */
+export interface HiddenColumns {
+  sheet: string;
+  columns: readonly number[];
+}
+
 export interface DiffOptions {
   rowMatching: RowMatching;
   /** 0-based column index. Used only when rowMatching is "key". */
@@ -59,6 +65,8 @@ export interface DiffOptions {
   trimWhitespace: boolean;
   /** Treat empty-string cells as absent and skip rows that contain no cells. */
   ignoreEmpty: boolean;
+  /** Left out of the comparison. A hidden key column still matches rows. At most one entry per sheet. */
+  hiddenColumns: readonly HiddenColumns[];
 }
 
 export const DEFAULT_OPTIONS: DiffOptions = {
@@ -68,6 +76,7 @@ export const DEFAULT_OPTIONS: DiffOptions = {
   ignoreCase: false,
   trimWhitespace: false,
   ignoreEmpty: false,
+  hiddenColumns: [],
 };
 
 /* ------------------------------------------------------------------- result */

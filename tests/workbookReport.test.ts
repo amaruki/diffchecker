@@ -1,13 +1,18 @@
 import { expect, test } from "bun:test";
 import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { CellCode, packWorkbookDiff } from "../src/core/pack";
-import { DEFAULT_OPTIONS, type WorkbookData } from "../src/core/types";
+import { DEFAULT_OPTIONS, type DiffOptions, type WorkbookData } from "../src/core/types";
 import { captureWorkbookReport } from "../src/core/workbookReport";
-import { decodeWorkbookReport, encodeWorkbookReport } from "../src/state/reportEncoding";
+import { decodeWorkbookReport, encodeWorkbookReport, isDiffOptions } from "../src/state/reportEncoding";
 import { book, fx, packWorkbook, sheet } from "./helpers";
 
 function report(original: WorkbookData, modified: WorkbookData) {
-  const options = { ...DEFAULT_OPTIONS, rowMatching: "index", compareMode: "formulas" } as const;
+  const options: DiffOptions = {
+    ...DEFAULT_OPTIONS,
+    rowMatching: "index",
+    compareMode: "formulas",
+    hiddenColumns: [{ sheet: "Data", columns: [8, 9] }],
+  };
   return captureWorkbookReport(
     packWorkbookDiff(diffWorkbooks(original, modified, options)),
     packWorkbook(original),
@@ -53,4 +58,24 @@ test("reports preserve formula changes, empty added rows, and merges", () => {
     { originalRow: -1, modifiedRow: 1, status: "added" },
   ]);
   expect(JSON.stringify(result)).not.toContain("unchanged input text");
+});
+
+test("a report saved before columns could be hidden opens with every column shown", async () => {
+  const data = book(sheet("Data", [["a"]]));
+  const { options, ...rest } = report(data, data);
+  const { hiddenColumns, ...oldOptions } = options;
+  expect(hiddenColumns).not.toBeEmpty();
+  const payload = new Blob([JSON.stringify({ ...rest, options: oldOptions })]);
+  const opened = await decodeWorkbookReport({ encoding: "json", payload });
+  expect(opened.options).toEqual({ ...oldOptions, hiddenColumns: [] });
+});
+
+test.each([
+  ["not a list", 3],
+  ["columns out of order", [{ sheet: "S", columns: [2, 1] }]],
+  ["a repeated column", [{ sheet: "S", columns: [1, 1] }]],
+  ["a column past the last one", [{ sheet: "S", columns: [16_384] }]],
+  ["no sheet name", [{ columns: [1] }]],
+])("saved hidden columns are rejected: %s", (_, hiddenColumns) => {
+  expect(isDiffOptions({ ...DEFAULT_OPTIONS, hiddenColumns })).toBe(false);
 });

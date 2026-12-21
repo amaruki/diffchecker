@@ -5,7 +5,7 @@ This document details the internal design, worker communication model, state mac
 ## Module Layout
 
 ```text
-src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport
+src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport, hiddenColumns
 src/core/xlsx/ Streaming .xlsx reader: limits, zip, xml, styles, sharedStrings, sharedFormula, sheet
 src/text/      Pure text & JSON logic: lines, inline (word diff), json, diffText, pack, decode, view
 src/worker/    Web Workers (diff.worker.ts, text.worker.ts); typed protocols; main-thread clients
@@ -23,6 +23,7 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 - **Streaming parse into packed grids.** Each worksheet inflates in small chunks (`DecompressionStream`), passes through a tokenizer (`src/core/xlsx/xml.ts`), and goes straight into a `PackedGrid`. No step holds a whole sheet's XML, which can exceed V8's string limit, or one object per cell. SheetJS supplies only the number formatter and address helpers.
 - **Zero-copy packed transfer.** `structuredClone` of 600k cell objects takes ~2 s in V8 (roughly half on the main thread). Instead, sheets and diff results are typed arrays (transferred zero-copy) plus one concatenated string per field (`src/core/pack.ts`). The diff engine decodes one row at a time from the same encoding.
 - **Display text on demand.** A grid stores raw values and a number format index. `cellText` formats a cell only when the UI reads it.
+- **Hidden columns are a comparison option.** `withoutColumns` (`src/core/hiddenColumns.ts`) gives the diff engine a sheet without them, so signatures, alignment, and counts all ignore them. Only key-column matching still reads the full row. They are stored per sheet name and reset when a new pair is loaded.
 - **Hash-based row & line alignment.** Each row/line receives a normalized signature and a 53-bit hash (`cyrb53` in `src/core/hash.ts`). Alignment (`src/core/align.ts`) uses hash maps and a longest-increasing-subsequence (patience diff) pass rather than quadratic nested loops. Equal hashes are confirmed by comparing signatures, so hash collisions cannot hide differences.
 - **Virtualized panes.** `@tanstack/react-virtual` virtualizes rows and columns in both panes (`DiffGrid` and `TextPane`), keeping scroll interactions responsive on large files.
 
