@@ -31,6 +31,7 @@ import { OptionsBar } from "./ui/OptionsBar";
 import { useSavedComparisons } from "./ui/SavedComparisons";
 import { SavedWorkbookResult } from "./ui/SavedWorkbookResult";
 import { spreadsheetSample } from "./ui/samples";
+import { useExpanded } from "./ui/useExpanded";
 import { DiffWorkerClient } from "./worker/client";
 import type { SheetSearch, Side, WorkerResponse } from "./worker/protocol";
 
@@ -54,6 +55,8 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [savedResult, setSavedResult] = useState<{ key: string; report: WorkbookReport } | null>(null);
   const [loadedFromHistory, setLoadedFromHistory] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
   const newPairInput = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const readVersion = useRef<Record<Side, number>>({ original: 0, modified: 0 });
@@ -117,6 +120,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   const loadFiles = useCallback(
     async (entries: Array<[Side, File]>, intent: LoadIntent) => {
       if (!client || workerError) return;
+      setExpanded(false);
       setSavedResult(null);
       const read = await Promise.all(
         entries.map(async ([side, file]) => {
@@ -259,6 +263,9 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   const shown = cmp.status === "done" ? cmp : cmp.status === "running" ? cmp.previous : null;
   // With hidden columns the result view stays, because it holds the control that shows them again.
   const isMatched = !!shown && shown.diff.identical && options.hiddenColumns.length === 0;
+  const isExpanded = active && expanded && !!shown && !isMatched && !savedResult;
+  const exitExpanded = useCallback(() => setExpanded(false), []);
+  useExpanded(resultRef, isExpanded, exitExpanded);
   const onSearch = useCallback(
     (search: SheetSearch) =>
       client && !workerError ? client.search(search) : Promise.reject(new Error("The comparison engine is not running.")),
@@ -315,7 +322,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   return (
     <div className={intake ? `${modeLayout} ${intakeLayout}` : modeLayout} hidden={!active}>
       <DropOverlay
-        enabled={active && !saved.isOpen && !workerError}
+        enabled={active && !saved.isOpen && !workerError && !isExpanded}
         names={{ original: slotName(state.original), modified: slotName(state.modified) }}
         onFiles={onFiles}
       />
@@ -446,68 +453,75 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
             }}
           />
 
-          {workerError && (
-            <div className={`${errorBanner} items-center justify-between gap-3`} role="alert">
-              <span>The comparison engine stopped: {workerError}</span>
-              <Button variant="outline" size="xs" onClick={() => restartEngine(true)}>
-                Restart engine
-              </Button>
-            </div>
-          )}
-
-          {cmp.status === "running" && shown && slowRun && (
-            <div className={`${infoBanner} items-center justify-between gap-3`} role="status">
-              <span className="inline-flex items-center gap-2">
-                <span className={spinner} /> Updating comparison…
-              </span>
-              <Button variant="outline" size="xs" onClick={() => restartEngine(false)}>
-                Cancel
-              </Button>
-            </div>
-          )}
-
-          <section className={resultLayout} aria-label="Spreadsheet results" hidden={intake}>
-            {!workerError && cmp.status === "idle" && (
-              <IdleMessage original={state.original} modified={state.modified} onCancel={slowRun ? () => restartEngine(false) : undefined} />
+          <div
+            ref={resultRef}
+            className={isExpanded ? "fixed inset-0 z-40 flex min-w-0 flex-col gap-2 overflow-auto bg-background p-3" : intake ? "contents" : resultLayout}
+          >
+            {workerError && (
+              <div className={`${errorBanner} items-center justify-between gap-3`} role="alert">
+                <span>The comparison engine stopped: {workerError}</span>
+                <Button variant="outline" size="xs" onClick={() => restartEngine(true)}>
+                  Restart engine
+                </Button>
+              </div>
             )}
-            {cmp.status === "running" && !shown && (
-              <div className={resultPlaceholder} aria-live="polite">
+
+            {cmp.status === "running" && shown && slowRun && (
+              <div className={`${infoBanner} items-center justify-between gap-3`} role="status">
                 <span className="inline-flex items-center gap-2">
-                  <span className={spinner} /> Comparing workbooks…
+                  <span className={spinner} /> Updating comparison…
                 </span>
-                {slowRun && (
-                  <Button variant="outline" size="xs" onClick={() => restartEngine(false)}>
-                    Cancel comparison
-                  </Button>
-                )}
+                <Button variant="outline" size="xs" onClick={() => restartEngine(false)}>
+                  Cancel
+                </Button>
               </div>
             )}
-            {cmp.status === "failed" && !workerError && (
-              <div className={errorBanner} role="alert">
-                {cmp.error}
-              </div>
-            )}
-            {shown &&
-              origWb &&
-              modWb &&
-              (isMatched ? (
-                <MatchedState summary={summarizeWorkbook(shown.diff, origWb, modWb, options)} />
-              ) : (
-                <DiffView
-                  key={pairKeyId(pairKey)}
-                  diff={shown.diff}
-                  original={origWb}
-                  modified={modWb}
-                  options={options}
-                  onlyDiffs={onlyDiffs}
-                  diffMs={shown.diffMs}
-                  stale={cmp.status === "running"}
-                  keysEnabled={active && !saved.isOpen}
-                  onHiddenColumnsChange={onHiddenColumnsChange}
-                  onSearch={onSearch}
-                />
-              ))}
-          </section>
+
+            <section className={resultLayout} aria-label="Spreadsheet results" hidden={intake}>
+              {!workerError && cmp.status === "idle" && (
+                <IdleMessage original={state.original} modified={state.modified} onCancel={slowRun ? () => restartEngine(false) : undefined} />
+              )}
+              {cmp.status === "running" && !shown && (
+                <div className={resultPlaceholder} aria-live="polite">
+                  <span className="inline-flex items-center gap-2">
+                    <span className={spinner} /> Comparing workbooks…
+                  </span>
+                  {slowRun && (
+                    <Button variant="outline" size="xs" onClick={() => restartEngine(false)}>
+                      Cancel comparison
+                    </Button>
+                  )}
+                </div>
+              )}
+              {cmp.status === "failed" && !workerError && (
+                <div className={errorBanner} role="alert">
+                  {cmp.error}
+                </div>
+              )}
+              {shown &&
+                origWb &&
+                modWb &&
+                (isMatched ? (
+                  <MatchedState summary={summarizeWorkbook(shown.diff, origWb, modWb, options)} />
+                ) : (
+                  <DiffView
+                    key={pairKeyId(pairKey)}
+                    diff={shown.diff}
+                    original={origWb}
+                    modified={modWb}
+                    options={options}
+                    onlyDiffs={onlyDiffs}
+                    diffMs={shown.diffMs}
+                    stale={cmp.status === "running"}
+                    keysEnabled={active && !saved.isOpen}
+                    onHiddenColumnsChange={onHiddenColumnsChange}
+                    onSearch={onSearch}
+                    expanded={isExpanded}
+                    onExpandedChange={setExpanded}
+                  />
+                ))}
+            </section>
+          </div>
         </>
       )}
     </div>

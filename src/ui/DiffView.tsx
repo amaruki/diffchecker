@@ -1,4 +1,6 @@
+import { Maximize2Icon, Minimize2Icon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { resultLayout, resultPlaceholder } from "./styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hiddenColumnsOf } from "../core/hiddenColumns";
@@ -28,6 +30,8 @@ interface DiffViewProps {
   keysEnabled: boolean;
   onHiddenColumnsChange: (sheet: PackedSheetDiff, columns: number[]) => void;
   onSearch: (search: SheetSearch) => Promise<SheetHits>;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
 }
 
 const SAME = ROW_STATUS.indexOf("same");
@@ -81,6 +85,8 @@ export function DiffView({
   keysEnabled,
   onHiddenColumnsChange,
   onSearch,
+  expanded,
+  onExpandedChange,
 }: DiffViewProps) {
   const [active, setActive] = useState(() => initialSheet(diff));
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -206,6 +212,10 @@ export function DiffView({
             hidden={hidden}
             onChange={(next) => onHiddenColumnsChange(sheet, next)}
           />
+          <Button variant="outline" size="sm" onClick={() => onExpandedChange(!expanded)}>
+            {expanded ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
+            {expanded ? "Exit full view" : "Full view"}
+          </Button>
         </div>
       </div>
 

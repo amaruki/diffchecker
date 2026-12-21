@@ -4,7 +4,7 @@
  *  - Strict production CSP in dist/index.html (no inline scripts) and HTTP CSP on worker scripts
  *  - Zero console errors, zero uncaught exceptions, zero CSP violations
  *  - Theme switcher, Spreadsheet sample diff, Grid keyboard navigation, Settings toggle,
- *    search, hidden columns,
+ *    search, hidden columns, full view,
  *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, and Text/JSON sample diff
  */
 import { spawn, type Subprocess } from "bun";
@@ -249,7 +249,7 @@ try {
   );
   assert(afterArrowCell !== initialCell, `ArrowRight should move cell selection (stayed on ${initialCell})`);
 
-  // 5. Search and hide a column
+  // 5. Search, hide a column, and use the full view
   await cdp.eval(`(() => {
     const input = document.querySelector('input[aria-label="Search this sheet"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a');
@@ -266,6 +266,11 @@ try {
   await cdp.clickRequired(`document.querySelector('button[aria-label="Only column A"]')`, "Only column A button");
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Apply')`, "Apply button");
   await cdp.waitFor(`${headers} === 'A,A'`, "only column A in both panes");
+
+  await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Full view')`, "Full view button");
+  await cdp.waitFor(`document.querySelector('header').inert`, "covered page header to become inert");
+  await cdp.eval(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await cdp.waitFor(`!document.querySelector('header').inert`, "Escape to close the full view");
 
   // 6. Save result -> open Saved dialog -> open report -> Back -> reopen Saved -> 2-step Delete
   await cdp.clickRequired(
@@ -319,7 +324,7 @@ try {
   );
 
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
-  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Save/Report/Delete, and Text/JSON verified with 0 errors.");
+  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Full view, Save/Report/Delete, and Text/JSON verified with 0 errors.");
 } finally {
   cdp?.close();
   chrome?.kill();
