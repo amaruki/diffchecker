@@ -21,8 +21,9 @@ export function useExpanded(ref: RefObject<HTMLElement | null>, expanded: boolea
   useEffect(() => {
     if (!expanded) return;
     // Capture phase: a popover or search field that also handles Escape has not reacted yet.
+    // A closing popover stays in the page for its animation, so only an open one counts.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || document.querySelector('[data-slot="popover-content"]')) return;
+      if (e.key !== "Escape" || document.querySelector('[data-slot="popover-content"][data-open]')) return;
       if (e.target instanceof HTMLInputElement && e.target.value !== "") return;
       onExit();
     };
