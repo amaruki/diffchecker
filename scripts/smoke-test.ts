@@ -233,6 +233,10 @@ try {
     "active Customers tab persists across option change",
   );
 
+  // A finished comparison clears the selection, so select only after it.
+  const comparisonDone = `!document.querySelector('[data-stale="true"]')`;
+  await cdp.waitFor(comparisonDone, "formula comparison to finish");
+
   // 4. Verify DiffGrid arrow-key navigation advances selection properly (not stuck on row 0)
   await cdp.clickRequired(`document.querySelector('button[aria-label="Next difference"]')`, "Next difference button");
   await cdp.waitFor(`document.querySelector('[data-cell-selected="true"]')`, "selected cell");
@@ -266,6 +270,7 @@ try {
   await cdp.clickRequired(`document.querySelector('button[aria-label="Only column A"]')`, "Only column A button");
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Apply')`, "Apply button");
   await cdp.waitFor(`${headers} === 'A,A'`, "only column A in both panes");
+  await cdp.waitFor(comparisonDone, "comparison without the hidden columns to finish");
 
   const firstRowNumber = `document.querySelector('[data-row-header]')`;
   const buttonNamed = (name: string) => `[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === '${name}')`;
