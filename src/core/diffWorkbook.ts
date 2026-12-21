@@ -2,6 +2,7 @@ import { diffSheetContents, emptyCounts, hasDifferences } from "./diffSheet";
 import { cyrb53 } from "./hash";
 import { hiddenColumnsOf } from "./hiddenColumns";
 import { rowSignature } from "./normalize";
+import { setAsideRowsOf } from "./setAsideRows";
 import type { DiffCounts, DiffOptions, SheetData, SheetDiff, SheetStatus, WorkbookData, WorkbookDiff } from "./types";
 
 /** Minimum Jaccard similarity of row-hash sets for two unmatched sheets to count as a rename. */
@@ -124,7 +125,11 @@ export function diffWorkbooks(orig: WorkbookData, mod: WorkbookData, opts: DiffO
   const sheets: SheetDiff[] = pairs.map((p) => {
     const a = p.origIndex === -1 ? null : orig.sheets[p.origIndex]!;
     const b = p.modIndex === -1 ? null : mod.sheets[p.modIndex]!;
-    const content = diffSheetContents(a, b, opts, hiddenColumnsOf(opts.hiddenColumns, a?.name ?? null, b?.name ?? null));
+    const content = diffSheetContents(a, b, opts, {
+      columns: hiddenColumnsOf(opts.hiddenColumns, a?.name ?? null, b?.name ?? null),
+      originalRows: setAsideRowsOf(opts.setAsideRows, "original", a?.name ?? null),
+      modifiedRows: setAsideRowsOf(opts.setAsideRows, "modified", b?.name ?? null),
+    });
     addCounts(totals, content.counts);
     if (p.status === "added") totals.addedSheets++;
     if (p.status === "removed") totals.removedSheets++;

@@ -56,6 +56,15 @@ export interface HiddenColumns {
   columns: readonly number[];
 }
 
+export type WorkbookSide = "original" | "modified";
+
+/** Rows the user took out of one sheet of one file, as 0-based indexes sorted ascending. */
+export interface SetAsideRows {
+  side: WorkbookSide;
+  sheet: string;
+  rows: readonly number[];
+}
+
 export interface DiffOptions {
   rowMatching: RowMatching;
   /** 0-based column index. Used only when rowMatching is "key". */
@@ -67,6 +76,8 @@ export interface DiffOptions {
   ignoreEmpty: boolean;
   /** Left out of the comparison. A hidden key column still matches rows. At most one entry per sheet. */
   hiddenColumns: readonly HiddenColumns[];
+  /** Left out of the comparison; the rows below move up and match again. At most one entry per side and sheet. */
+  setAsideRows: readonly SetAsideRows[];
 }
 
 export const DEFAULT_OPTIONS: DiffOptions = {
@@ -77,6 +88,7 @@ export const DEFAULT_OPTIONS: DiffOptions = {
   trimWhitespace: false,
   ignoreEmpty: false,
   hiddenColumns: [],
+  setAsideRows: [],
 };
 
 /* ------------------------------------------------------------------- result */

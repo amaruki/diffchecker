@@ -5,7 +5,7 @@ This document details the internal design, worker communication model, state mac
 ## Module Layout
 
 ```text
-src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport, hiddenColumns, searchGrid
+src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport, hiddenColumns, setAsideRows, searchGrid
 src/core/xlsx/ Streaming .xlsx reader: limits, zip, xml, styles, sharedStrings, sharedFormula, sheet
 src/text/      Pure text & JSON logic: lines, inline (word diff), json, diffText, pack, decode, view
 src/worker/    Web Workers (diff.worker.ts, text.worker.ts); typed protocols; main-thread clients
@@ -24,6 +24,7 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 - **Zero-copy packed transfer.** `structuredClone` of 600k cell objects takes ~2 s in V8 (roughly half on the main thread). Instead, sheets and diff results are typed arrays (transferred zero-copy) plus one concatenated string per field (`src/core/pack.ts`). The diff engine decodes one row at a time from the same encoding.
 - **Display text on demand.** A grid stores raw values and a number format index. `cellText` formats a cell only when the UI reads it.
 - **Hidden columns are a comparison option.** `withoutColumns` (`src/core/hiddenColumns.ts`) gives the diff engine a sheet without them, so signatures, alignment, and counts all ignore them. Only key-column matching still reads the full row. They are stored per sheet name and reset when a new pair is loaded.
+- **Set-aside rows are a comparison option.** `withoutRows` (`src/core/setAsideRows.ts`) moves the remaining rows up, so every matching mode pairs them again, and maps the result back to the row numbers of the file. They are stored per file and sheet name: they follow the file when the sides are swapped, and reset when that file is replaced.
 - **Search runs in the worker.** `searchGrid` scans the joined raw text once per side, then checks the displayed text only of cells whose number format can change it. The main thread turns the matching cell indexes into stops in display order.
 - **Hash-based row & line alignment.** Each row/line receives a normalized signature and a 53-bit hash (`cyrb53` in `src/core/hash.ts`). Alignment (`src/core/align.ts`) uses hash maps and a longest-increasing-subsequence (patience diff) pass rather than quadratic nested loops. Equal hashes are confirmed by comparing signatures, so hash collisions cannot hide differences.
 - **Virtualized panes.** `@tanstack/react-virtual` virtualizes rows and columns in both panes (`DiffGrid` and `TextPane`), keeping scroll interactions responsive on large files.

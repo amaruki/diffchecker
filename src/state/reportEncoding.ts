@@ -1,6 +1,7 @@
 import { CellCode, type CellView } from "../core/pack";
 import type { DiffCounts, DiffOptions, RowStatus, SheetStatus } from "../core/types";
 import type { ReportChange, ReportSheetSummary, WorkbookReport } from "../core/workbookReport";
+import { MAX_SHEET_ROWS } from "../core/xlsx/limits";
 import { MAX_COLUMN_INDEX } from "../ui/columns";
 
 export interface EncodedReport {
@@ -46,9 +47,27 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
-/** Options as saved. Comparisons saved before columns could be hidden have no `hiddenColumns`. */
-export type StoredDiffOptions = Omit<DiffOptions, "hiddenColumns"> & Partial<Pick<DiffOptions, "hiddenColumns">>;
+/** Options added after 1.0.0. Comparisons saved by an older version do not have them. */
+type LaterOptions = "hiddenColumns" | "setAsideRows";
+export type StoredDiffOptions = Omit<DiffOptions, LaterOptions> & Partial<Pick<DiffOptions, LaterOptions>>;
 type StoredWorkbookReport = Omit<WorkbookReport, "options"> & { options: StoredDiffOptions };
+
+function isAscendingIndexes(value: unknown, max: number): value is number[] {
+  return Array.isArray(value) && value.every((n, i) => isNonNegInt(n) && n <= max && (i === 0 || n > value[i - 1]));
+}
+
+function isSetAsideRows(value: unknown): value is DiffOptions["setAsideRows"] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        (entry.side === "original" || entry.side === "modified") &&
+        typeof entry.sheet === "string" &&
+        isAscendingIndexes(entry.rows, MAX_SHEET_ROWS - 1),
+    )
+  );
+}
 
 function isHiddenColumns(value: unknown): value is DiffOptions["hiddenColumns"] {
   return (
@@ -57,8 +76,7 @@ function isHiddenColumns(value: unknown): value is DiffOptions["hiddenColumns"] 
       (entry) =>
         isRecord(entry) &&
         typeof entry.sheet === "string" &&
-        Array.isArray(entry.columns) &&
-        entry.columns.every((c, i, all) => isNonNegInt(c) && c <= MAX_COLUMN_INDEX && (i === 0 || c > all[i - 1])),
+        isAscendingIndexes(entry.columns, MAX_COLUMN_INDEX),
     )
   );
 }
@@ -73,7 +91,8 @@ export function isDiffOptions(value: unknown): value is StoredDiffOptions {
     typeof value.ignoreCase === "boolean" &&
     typeof value.trimWhitespace === "boolean" &&
     typeof value.ignoreEmpty === "boolean" &&
-    (value.hiddenColumns === undefined || isHiddenColumns(value.hiddenColumns))
+    (value.hiddenColumns === undefined || isHiddenColumns(value.hiddenColumns)) &&
+    (value.setAsideRows === undefined || isSetAsideRows(value.setAsideRows))
   );
 }
 
@@ -86,6 +105,7 @@ export function sanitizeDiffOptions(options: StoredDiffOptions): DiffOptions {
     trimWhitespace: options.trimWhitespace,
     ignoreEmpty: options.ignoreEmpty,
     hiddenColumns: (options.hiddenColumns ?? []).map(({ sheet, columns }) => ({ sheet, columns: [...columns] })),
+    setAsideRows: (options.setAsideRows ?? []).map(({ side, sheet, rows }) => ({ side, sheet, rows: [...rows] })),
   };
 }
 

@@ -5,7 +5,9 @@ import { cellCodeAt, cellFormula, cellIndex, cellText, CellCode, ROW_STATUS, typ
 import { ChangeRuler } from "./ChangeRuler";
 import { cellAddress, columnName, parseColumnName } from "./columns";
 import { lowerBound } from "./navigation";
+import { sideRowsOf, type RowSelection } from "./rowSelection";
 import { useScrollSync } from "./scrollSync";
+import type { WorkbookSide } from "../core/types";
 import type { SheetHits } from "../worker/protocol";
 
 const ROW_H = 28;
@@ -40,11 +42,12 @@ interface DiffGridProps {
   hits: SheetHits | null;
   selected: Selection | null;
   onSelect: (s: Selection) => void;
+  selectedRows: RowSelection["rows"];
+  /** `extend` selects every row from the last one chosen. */
+  onSelectRow: (side: WorkbookSide, k: number, extend: boolean) => void;
   showFormulas: boolean;
   ref?: Ref<DiffGridHandle>;
 }
-
-type PaneSide = "orig" | "mod";
 
 /** Cells covered by a merge (excluding the top-left anchor), and anchor → range. */
 interface MergeInfo {
@@ -85,6 +88,8 @@ export function DiffGrid({
   hits,
   selected,
   onSelect,
+  selectedRows,
+  onSelectRow,
   showFormulas,
   ref,
 }: DiffGridProps) {
@@ -101,12 +106,13 @@ export function DiffGrid({
     },
   }));
 
-  const common = { rows: sheet.rows, visible, columns, selected, onSelect, showFormulas };
+  const common = { rows: sheet.rows, visible, columns, selected, onSelect, onSelectRow, showFormulas };
   return (
     <div className={paneLayout}>
       <Pane
         {...common}
-        side="orig"
+        side="original"
+        selectedRows={selectedRows.original}
         sideText="Original"
         fileName={leftFile}
         sheetName={leftSheet}
@@ -119,7 +125,8 @@ export function DiffGrid({
       />
       <Pane
         {...common}
-        side="mod"
+        side="modified"
+        selectedRows={selectedRows.modified}
         sideText="Modified"
         fileName={rightFile}
         sheetName={rightSheet}
@@ -157,7 +164,7 @@ const CELL_MOVES: Partial<Record<string, readonly [row: number, column: number]>
 };
 
 interface PaneProps {
-  side: PaneSide;
+  side: WorkbookSide;
   sideText: string;
   fileName: string;
   sheetName: string;
@@ -172,6 +179,9 @@ interface PaneProps {
   merges: MergeInfo;
   selected: Selection | null;
   onSelect: (s: Selection) => void;
+  /** Selected row indexes of this side. */
+  selectedRows: ReadonlySet<number>;
+  onSelectRow: DiffGridProps["onSelectRow"];
   showFormulas: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
@@ -185,14 +195,14 @@ function displayText(grid: PackedGrid, i: number, showFormulas: boolean): string
   return cellText(grid, i);
 }
 
-function cellClass(code: CellCode, side: PaneSide): string {
+function cellClass(code: CellCode, side: WorkbookSide): string {
   switch (code) {
     case CellCode.None:
       return "";
     case CellCode.Added:
-      return side === "mod" ? "bg-add-tint text-add" : ghostPattern;
+      return side === "modified" ? "bg-add-tint text-add" : ghostPattern;
     case CellCode.Removed:
-      return side === "orig" ? "bg-remove-tint text-remove" : ghostPattern;
+      return side === "original" ? "bg-remove-tint text-remove" : ghostPattern;
     default:
       return "bg-change-tint";
   }
@@ -212,6 +222,8 @@ function Pane({
   merges,
   selected,
   onSelect,
+  selectedRows,
+  onSelectRow,
   showFormulas,
   scrollRef,
   onScroll,
@@ -231,17 +243,31 @@ function Pane({
     overscan: 1,
     useFlushSync: false,
   });
-  const sideRows = side === "orig" ? rows.orig : rows.mod;
+  const sideRows = sideRowsOf(rows, side);
   const vCols = colV.getVirtualItems();
   const fullTitle = `${sideText} · ${fileName} · ${sheetName}`;
 
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
-    const target = (e.target as HTMLElement).closest<HTMLElement>("[data-k]");
+    const target = (e.target as HTMLElement).closest<HTMLElement>("[data-k], [data-row-header]");
     if (!target) return;
+    if (target.dataset.rowHeader !== undefined) {
+      onSelectRow(side, Number(target.dataset.rowHeader), e.shiftKey);
+      return;
+    }
     onSelect({ k: Number(target.dataset.k), col: Number(target.dataset.c) });
   };
 
+  /** Shift+click would otherwise select the page text between the two clicks. */
+  const onMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.shiftKey && (e.target as HTMLElement).closest("[data-row-header]")) e.preventDefault();
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === " " && event.shiftKey && selected) {
+      event.preventDefault();
+      onSelectRow(side, selected.k, false);
+      return;
+    }
     if (event.altKey || event.shiftKey || visible.length === 0 || columns.length === 0) return;
     const el = event.currentTarget;
     const index = selected ? lowerBound(visible, selected.k) : -1;
@@ -291,7 +317,7 @@ function Pane({
       tip = `${cellAddress(rowIdx, col)}${text ? `: ${text}` : ""}${formula && !showFormulas ? `\n=${formula}` : ""}`;
       const range = merges.anchors.get(key);
       if (range) tip += `\nMerged ${range}`;
-      if (code >= CellCode.ChangedValue && side === "mod" && other) {
+      if (code >= CellCode.ChangedValue && side === "modified" && other) {
         const oi = cellIndex(other, rows.orig[k]!, col);
         const old = oi >= 0 ? displayText(other, oi, showFormulas) : "";
         content = (
@@ -329,8 +355,8 @@ function Pane({
 
   return (
     <div className={paneFrame}>
-      <div className={paneTitle} data-side={side} title={fullTitle}>
-        <span className={`size-1.5 shrink-0 rounded-full ${side === "mod" ? "bg-signal" : "bg-muted-foreground/65"}`} aria-hidden />
+      <div className={paneTitle} title={fullTitle}>
+        <span className={`size-1.5 shrink-0 rounded-full ${side === "modified" ? "bg-signal" : "bg-muted-foreground/65"}`} aria-hidden />
         <span className="shrink-0 font-medium text-foreground">{sideText}</span>
         <span className="text-border-strong" aria-hidden>
           /
@@ -353,6 +379,7 @@ function Pane({
           className="relative"
           style={{ width: ROWNUM_W + colV.getTotalSize(), height: HEADER_H + rowV.getTotalSize() }}
           onClick={onClick}
+          onMouseDown={onMouseDown}
         >
           <div className="sticky top-0 z-20 border-b border-border bg-surface-subtle" style={{ height: HEADER_H, width: ROWNUM_W + colV.getTotalSize() }}>
             <div className="sticky left-0 z-10 h-full border-r border-border bg-surface-subtle" style={{ width: ROWNUM_W }} />
@@ -373,6 +400,7 @@ function Pane({
             const k = visible[vr.index]!;
             const rowIdx = sideRows[k]!;
             const status = ROW_STATUS[rows.status[k]!];
+            const isRowSelected = selectedRows.has(rowIdx);
             return (
               <div
                 key={vr.index}
@@ -383,12 +411,16 @@ function Pane({
               >
                 <div
                   data-gutter-status={status}
-                  className={`sticky left-0 z-10 flex h-full items-center justify-end border-r border-b border-border/80 bg-surface-subtle pr-2 font-mono text-[11px] text-muted-foreground tabular-nums group-data-[selected=true]:bg-signal-subtle ${gutterStatus}`}
+                  data-row-header={rowIdx >= 0 ? k : undefined}
+                  data-row-selected={isRowSelected}
+                  title={rowIdx >= 0 ? `Select row ${rowIdx + 1}` : undefined}
+                  className={`sticky left-0 z-10 flex h-full select-none items-center justify-end border-r border-b border-border/80 bg-surface-subtle pr-2 font-mono text-[11px] text-muted-foreground tabular-nums data-row-header:cursor-pointer data-[row-selected=true]:bg-signal! data-[row-selected=true]:text-card! group-data-[selected=true]:bg-signal-subtle ${gutterStatus}`}
                   style={{ width: ROWNUM_W }}
                 >
                   {rowIdx >= 0 ? rowIdx + 1 : ""}
                 </div>
                 {vCols.map((c) => renderCell(k, rowIdx, columns[c.index]!, c.start))}
+                {isRowSelected && <div className="pointer-events-none absolute inset-0 bg-signal/10" />}
               </div>
             );
           })}

@@ -69,6 +69,9 @@ function SavedSettings({ options }: { options: WorkbookReport["options"] }) {
     options.trimWhitespace && "Leading and trailing spaces",
     options.ignoreEmpty && "Empty cells",
   ].filter(Boolean);
+  const setAside = options.setAsideRows.map(
+    ({ side, sheet, rows }) => `${side === "original" ? "Original" : "Modified"}, ${sheet}: ${plural(rows.length, "row")}`,
+  );
   const hidden = options.hiddenColumns.map(({ sheet, columns }) => `${sheet}: ${columns.map(columnName).join(", ")}`);
 
   return (
@@ -85,6 +88,12 @@ function SavedSettings({ options }: { options: WorkbookReport["options"] }) {
           <>
             <dt>Hidden columns</dt>
             <dd className="text-foreground wrap-anywhere">{hidden.join("; ")}</dd>
+          </>
+        )}
+        {setAside.length > 0 && (
+          <>
+            <dt>Rows set aside</dt>
+            <dd className="text-foreground wrap-anywhere">{setAside.join("; ")}</dd>
           </>
         )}
       </dl>

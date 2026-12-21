@@ -12,6 +12,7 @@ function report(original: WorkbookData, modified: WorkbookData) {
     rowMatching: "index",
     compareMode: "formulas",
     hiddenColumns: [{ sheet: "Data", columns: [8, 9] }],
+    setAsideRows: [{ side: "modified", sheet: "Data", rows: [70] }],
   };
   return captureWorkbookReport(
     packWorkbookDiff(diffWorkbooks(original, modified, options)),
@@ -60,14 +61,15 @@ test("reports preserve formula changes, empty added rows, and merges", () => {
   expect(JSON.stringify(result)).not.toContain("unchanged input text");
 });
 
-test("a report saved before columns could be hidden opens with every column shown", async () => {
+test("a report saved before parts could be left out opens with every column and row", async () => {
   const data = book(sheet("Data", [["a"]]));
   const { options, ...rest } = report(data, data);
-  const { hiddenColumns, ...oldOptions } = options;
+  const { hiddenColumns, setAsideRows, ...oldOptions } = options;
   expect(hiddenColumns).not.toBeEmpty();
+  expect(setAsideRows).not.toBeEmpty();
   const payload = new Blob([JSON.stringify({ ...rest, options: oldOptions })]);
   const opened = await decodeWorkbookReport({ encoding: "json", payload });
-  expect(opened.options).toEqual({ ...oldOptions, hiddenColumns: [] });
+  expect(opened.options).toEqual({ ...oldOptions, hiddenColumns: [], setAsideRows: [] });
 });
 
 test.each([
@@ -78,4 +80,12 @@ test.each([
   ["no sheet name", [{ columns: [1] }]],
 ])("saved hidden columns are rejected: %s", (_, hiddenColumns) => {
   expect(isDiffOptions({ ...DEFAULT_OPTIONS, hiddenColumns })).toBe(false);
+});
+
+test.each([
+  ["an unknown side", [{ side: "both", sheet: "S", rows: [1] }]],
+  ["rows out of order", [{ side: "original", sheet: "S", rows: [2, 1] }]],
+  ["a row past the last one", [{ side: "original", sheet: "S", rows: [1_048_576] }]],
+])("saved set-aside rows are rejected: %s", (_, setAsideRows) => {
+  expect(isDiffOptions({ ...DEFAULT_OPTIONS, setAsideRows })).toBe(false);
 });

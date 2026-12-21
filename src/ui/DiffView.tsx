@@ -5,13 +5,16 @@ import { resultLayout, resultPlaceholder } from "./styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hiddenColumnsOf } from "../core/hiddenColumns";
 import { cellIndex, cellText, ROW_STATUS, type PackedSheet, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
-import type { DiffOptions } from "../core/types";
+import { setAsideRowsOf } from "../core/setAsideRows";
+import type { DiffOptions, WorkbookSide } from "../core/types";
 import type { SheetHits, SheetSearch } from "../worker/protocol";
 import { CellDetail } from "./CellDetail";
 import { ColumnPicker } from "./ColumnPicker";
 import { DiffGrid, type DiffGridHandle, type Selection } from "./DiffGrid";
 import { DiffNav } from "./DiffNav";
 import { useDiffNavigation } from "./navigation";
+import { NO_ROWS_SELECTED, selectRow, type RowSelection } from "./rowSelection";
+import { SetAsideControls, type RowsBySide } from "./SetAsideControls";
 import { stopAt, stopKey, useSearchStops, useSheetSearch } from "./sheetSearch";
 import { SheetSearchBar } from "./SheetSearchBar";
 import { SummaryBar } from "./SummaryBar";
@@ -29,6 +32,7 @@ interface DiffViewProps {
   /** False while the spreadsheet mode is hidden or a modal is open: keyboard shortcuts stay off. */
   keysEnabled: boolean;
   onHiddenColumnsChange: (sheet: PackedSheetDiff, columns: number[]) => void;
+  onSetAsideRowsChange: (sheet: PackedSheetDiff, rows: RowsBySide) => void;
   onSearch: (search: SheetSearch) => Promise<SheetHits>;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
@@ -84,12 +88,14 @@ export function DiffView({
   stale = false,
   keysEnabled,
   onHiddenColumnsChange,
+  onSetAsideRowsChange,
   onSearch,
   expanded,
   onExpandedChange,
 }: DiffViewProps) {
   const [active, setActive] = useState(() => initialSheet(diff));
   const [selected, setSelected] = useState<Selection | null>(null);
+  const [rowSelection, setRowSelection] = useState<RowSelection>(NO_ROWS_SELECTED);
   const [searchText, setSearchText] = useState("");
   const gridRef = useRef<DiffGridHandle>(null);
 
@@ -97,6 +103,7 @@ export function DiffView({
   useEffect(() => {
     setActive((a) => (a < diff.sheets.length ? a : initialSheet(diff)));
     setSelected(null);
+    setRowSelection(NO_ROWS_SELECTED);
   }, [diff]);
 
   const sheet = diff.sheets[Math.min(active, diff.sheets.length - 1)]!;
@@ -104,6 +111,10 @@ export function DiffView({
   const right = sheet.modIndex >= 0 ? (modified.sheets[sheet.modIndex] ?? null) : null;
   const visible = useMemo(() => visibleRows(sheet, onlyDiffs), [sheet, onlyDiffs]);
   const hidden = hiddenColumnsOf(options.hiddenColumns, sheet.origName, sheet.modName);
+  const setAside: RowsBySide = {
+    original: setAsideRowsOf(options.setAsideRows, "original", sheet.origName),
+    modified: setAsideRowsOf(options.setAsideRows, "modified", sheet.modName),
+  };
   const columns = useMemo(() => shownColumns(sheet.colCount, hidden), [sheet, hidden]);
   const positions = useMemo(() => diffPositions(sheet, visible), [sheet, visible]);
 
@@ -153,10 +164,20 @@ export function DiffView({
     gridRef.current?.reveal(visibleRow, col);
   };
 
+  const onSelectRow = (side: WorkbookSide, k: number, extend: boolean) =>
+    setRowSelection((current) => selectRow(current, sheet.rows, visible, side, k, extend));
+
   const selectSheet = (i: number) => {
     setActive(i);
     setSelected(null);
+    setRowSelection(NO_ROWS_SELECTED);
   };
+
+  const emptyText = onlyDiffs
+    ? "No rows with differences in this sheet."
+    : setAside.original.length + setAside.modified.length > 0
+      ? "Every row of this sheet is set aside."
+      : "This sheet is empty on both sides.";
 
   return (
     <section className={`${resultLayout} data-[stale=true]:opacity-75`} data-stale={stale}>
@@ -206,11 +227,20 @@ export function DiffView({
             onGoTo={goToMatch}
           />
           <ColumnPicker
-            key={active}
+            key={`columns:${active}`}
             columnCount={sheet.colCount}
             header={(c) => headerText(right, c) || headerText(left, c)}
             hidden={hidden}
             onChange={(next) => onHiddenColumnsChange(sheet, next)}
+          />
+          <SetAsideControls
+            key={`rows:${active}`}
+            selected={rowSelection.rows}
+            onClearSelection={() => setRowSelection(NO_ROWS_SELECTED)}
+            setAside={setAside}
+            onChange={(rows) => onSetAsideRowsChange(sheet, rows)}
+            grids={{ original: left?.grid ?? null, modified: right?.grid ?? null }}
+            hiddenColumns={hidden}
           />
           <Button variant="outline" size="sm" onClick={() => onExpandedChange(!expanded)}>
             {expanded ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
@@ -236,7 +266,7 @@ export function DiffView({
       />
 
       {visible.length === 0 ? (
-        <p className={resultPlaceholder}>{onlyDiffs ? "No rows with differences in this sheet." : "This sheet is empty on both sides."}</p>
+        <p className={resultPlaceholder}>{emptyText}</p>
       ) : (
         <DiffGrid
           ref={gridRef}
@@ -252,12 +282,14 @@ export function DiffView({
           hits={search.status === "done" ? search.hits : null}
           selected={visibleSelection}
           onSelect={setSelected}
+          selectedRows={rowSelection.rows}
+          onSelectRow={onSelectRow}
           showFormulas={showFormulas}
         />
       )}
 
       <p id="cell-navigation" className="sr-only">
-        Use the arrow keys, Home, and End to select a cell and read its details.
+        Use the arrow keys, Home, and End to select a cell and read its details. Press Shift and Space to select its row in the focused pane.
       </p>
       <CellDetail sheet={sheet} left={left} right={right} selected={visibleSelection} />
     </section>

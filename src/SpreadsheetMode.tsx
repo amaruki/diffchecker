@@ -16,6 +16,7 @@ import {
 } from "./ui/styles";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { setHiddenColumns } from "./core/hiddenColumns";
+import { replaceSetAsideRows, swapSetAsideSides } from "./core/setAsideRows";
 import type { PackedSheetDiff } from "./core/pack";
 import { DEFAULT_OPTIONS, type DiffOptions } from "./core/types";
 import { MAX_WORKBOOK_BYTES } from "./core/xlsx/limits";
@@ -30,6 +31,7 @@ import { MatchedState } from "./ui/MatchedState";
 import { OptionsBar } from "./ui/OptionsBar";
 import { useSavedComparisons } from "./ui/SavedComparisons";
 import { SavedWorkbookResult } from "./ui/SavedWorkbookResult";
+import type { RowsBySide } from "./ui/SetAsideControls";
 import { spreadsheetSample } from "./ui/samples";
 import { useExpanded } from "./ui/useExpanded";
 import { DiffWorkerClient } from "./worker/client";
@@ -39,8 +41,14 @@ const ACCEPTED_EXTENSION = /\.(xlsx|xlsm)$/i;
 
 const slotName = (slot: SlotState): string | null => (slot.status === "empty" ? null : slot.fileName);
 
-/** What a load means for the options: `newPair` drops the hidden columns, `restored` brings its own options. */
-type LoadIntent = { kind: "sameSettings" } | { kind: "newPair" } | { kind: "restored"; options: DiffOptions; onlyDiffs: boolean };
+/** What a load means for the options that describe the content of the files. */
+type LoadIntent =
+  /** The same files again: keep everything. */
+  | { kind: "reload" }
+  /** Another file on one side: its set-aside row numbers no longer apply. */
+  | { kind: "replace" }
+  | { kind: "newPair" }
+  | { kind: "restored"; options: DiffOptions; onlyDiffs: boolean };
 
 /** The .xlsx comparison mode. Stays mounted while hidden so loaded files survive a mode switch. */
 export function SpreadsheetMode({ active }: { active: boolean }) {
@@ -110,8 +118,19 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
     return () => clearTimeout(timer);
   }, [isBusy]);
 
-  /** Hidden columns describe the sheets of one pair; on unrelated files they would silently skip data. */
-  const showAllColumns = useCallback(() => setOptions((o) => (o.hiddenColumns.length === 0 ? o : { ...o, hiddenColumns: [] })), []);
+  /** Hidden columns and set-aside rows describe one pair; on unrelated files they would silently skip data. */
+  const includeEverything = useCallback(
+    () =>
+      setOptions((o) => (o.hiddenColumns.length + o.setAsideRows.length === 0 ? o : { ...o, hiddenColumns: [], setAsideRows: [] })),
+    [],
+  );
+  const includeAllRows = useCallback(
+    (side: Side) =>
+      setOptions((o) =>
+        o.setAsideRows.some((r) => r.side === side) ? { ...o, setAsideRows: o.setAsideRows.filter((r) => r.side !== side) } : o,
+      ),
+    [],
+  );
 
   /**
    * Read every file first, then mark all sides as parsing in the same tick. Marking one side
@@ -150,7 +169,9 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
         setOptions(intent.options);
         setOnlyDiffs(intent.onlyDiffs);
       } else if (intent.kind === "newPair") {
-        showAllColumns();
+        includeEverything();
+      } else if (intent.kind === "replace") {
+        for (const { side } of current) includeAllRows(side);
       }
       setLoadedFromHistory(intent.kind === "restored");
       for (const entry of current) {
@@ -163,7 +184,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
         }
       }
     },
-    [client, workerError, showAllColumns],
+    [client, workerError, includeEverything, includeAllRows],
   );
 
   /** Dropping or choosing two files at once fills both slots in order. */
@@ -179,14 +200,15 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
           { kind: "newPair" },
         );
       } else if (first) {
-        void loadFiles([[side, first]], { kind: "sameSettings" });
+        void loadFiles([[side, first]], { kind: "replace" });
       }
     },
     [loadFiles],
   );
 
   const onClear = (side: Side) => {
-    if (state[side === "original" ? "modified" : "original"].status === "empty") showAllColumns();
+    if (state[side === "original" ? "modified" : "original"].status === "empty") includeEverything();
+    includeAllRows(side);
     readVersion.current[side]++;
     setLoadedFromHistory(false);
     if (!workerError) client?.clear(side);
@@ -209,20 +231,20 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
       readVersion.current.modified++;
       if (state.original.status !== "empty") dispatch({ type: "FILE_CLEARED", side: "original" });
       if (state.modified.status !== "empty") dispatch({ type: "FILE_CLEARED", side: "modified" });
-      if (toReload.length === 0) showAllColumns();
+      if (toReload.length === 0) includeEverything();
       pendingReloadRef.current = toReload.length > 0 ? toReload : null;
       setWorkerError(null);
       setSlowRun(false);
       setWorkerGeneration((g) => g + 1);
     },
-    [state.original, state.modified, showAllColumns],
+    [state.original, state.modified, includeEverything],
   );
 
   useEffect(() => {
     if (!client || workerError || !pendingReloadRef.current) return;
     const entries = pendingReloadRef.current;
     pendingReloadRef.current = null;
-    void loadFiles(entries, { kind: "sameSettings" });
+    void loadFiles(entries, { kind: "reload" });
   }, [client, workerError, loadFiles]);
 
   /** "New comparison…": two files replace both sides; one file starts a new pair as Original. */
@@ -230,7 +252,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
     if (files.length === 0) return;
     if (files.length === 1) {
       onClear("modified");
-      showAllColumns();
+      includeEverything();
     }
     onFiles("original", files);
   };
@@ -241,6 +263,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
     readVersion.current.original++;
     readVersion.current.modified++;
     client.swap();
+    setOptions((o) => (o.setAsideRows.length === 0 ? o : { ...o, setAsideRows: swapSetAsideSides(o.setAsideRows) }));
     dispatch({ type: "SWAPPED" });
   };
 
@@ -261,8 +284,8 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
 
   const cmp = state.comparison;
   const shown = cmp.status === "done" ? cmp : cmp.status === "running" ? cmp.previous : null;
-  // With hidden columns the result view stays, because it holds the control that shows them again.
-  const isMatched = !!shown && shown.diff.identical && options.hiddenColumns.length === 0;
+  // With parts left out the result view stays, because it holds the controls that bring them back.
+  const isMatched = !!shown && shown.diff.identical && options.hiddenColumns.length + options.setAsideRows.length === 0;
   const isExpanded = active && expanded && !!shown && !isMatched && !savedResult;
   const exitExpanded = useCallback(() => setExpanded(false), []);
   useExpanded(resultRef, isExpanded, exitExpanded);
@@ -273,6 +296,11 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   );
   const onHiddenColumnsChange = (sheet: PackedSheetDiff, columns: number[]) =>
     setOptions((o) => ({ ...o, hiddenColumns: setHiddenColumns(o.hiddenColumns, sheet.origName, sheet.modName, columns) }));
+  const onSetAsideRowsChange = (sheet: PackedSheetDiff, rows: RowsBySide) =>
+    setOptions((o) => {
+      const original = replaceSetAsideRows(o.setAsideRows, "original", sheet.origName, rows.original);
+      return { ...o, setAsideRows: replaceSetAsideRows(original, "modified", sheet.modName, rows.modified) };
+    });
   /** Nothing loaded yet: the drop zones fill the page and the options wait. */
   const intake = !savedResult && state.original.status === "empty" && state.modified.status === "empty";
   const originalSource = state.original.status === "ready" ? state.original.source : undefined;
@@ -515,6 +543,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
                     stale={cmp.status === "running"}
                     keysEnabled={active && !saved.isOpen}
                     onHiddenColumnsChange={onHiddenColumnsChange}
+                    onSetAsideRowsChange={onSetAsideRowsChange}
                     onSearch={onSearch}
                     expanded={isExpanded}
                     onExpandedChange={setExpanded}

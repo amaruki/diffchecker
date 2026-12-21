@@ -1,8 +1,8 @@
 import type { PackedWorkbook, PackedWorkbookDiff } from "../core/pack";
 import type { GridSearch } from "../core/searchGrid";
-import type { DiffOptions } from "../core/types";
+import type { DiffOptions, WorkbookSide } from "../core/types";
 
-export type Side = "original" | "modified";
+export type Side = WorkbookSide;
 
 /** Sheet positions in each workbook, or -1 when the sheet exists on one side only. */
 export interface SheetSearch extends GridSearch {

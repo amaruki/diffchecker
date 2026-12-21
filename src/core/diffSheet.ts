@@ -2,6 +2,7 @@ import { alignByIndex, alignByKey, alignBySequence, type KeyedRowRef, type RowPa
 import { cyrb53 } from "./hash";
 import { withoutColumns } from "./hiddenColumns";
 import { cellSignature, formulaSignature, isAbsent, keyOf, rowSignature, valueSignature } from "./normalize";
+import { withoutRows } from "./setAsideRows";
 import { forEachPresent } from "./sparse";
 import type { AlignedRow, Cell, CellDiff, CellStatus, ChangeKind, DiffCounts, DiffOptions, Row, SheetData } from "./types";
 
@@ -28,6 +29,16 @@ export function emptyCounts(): DiffCounts {
 export function hasDifferences(c: DiffCounts): boolean {
   return c.addedRows + c.removedRows + c.changedRows + c.mergeChanges > 0;
 }
+
+/** Parts of a sheet pair that take no part in the comparison. Indexes are sorted ascending. */
+export interface LeftOut {
+  /** The key column still matches rows when it is listed here. */
+  columns: readonly number[];
+  originalRows: readonly number[];
+  modifiedRows: readonly number[];
+}
+
+const NOTHING_LEFT_OUT: LeftOut = { columns: [], originalRows: [], modifiedRows: [] };
 
 interface PreparedSheet {
   refs: RowRef[];
@@ -134,36 +145,39 @@ function changeKind(a: Cell, b: Cell, opts: DiffOptions): ChangeKind {
 /**
  * Diff the contents of two sheets. Pass null for a side that does not exist
  * (added or removed sheet); every row of the other side is then added/removed.
- * Cells in the `hidden` columns take no part, except that the key column still matches rows.
  */
 export function diffSheetContents(
   origSheet: SheetData | null,
   modSheet: SheetData | null,
   opts: DiffOptions,
-  hidden: readonly number[] = [],
+  leftOut: LeftOut = NOTHING_LEFT_OUT,
 ): SheetContentDiff {
-  const orig = origSheet && withoutColumns(origSheet, hidden);
-  const mod = modSheet && withoutColumns(modSheet, hidden);
+  const origRows = origSheet && withoutRows(origSheet, leftOut.originalRows);
+  const modRows = modSheet && withoutRows(modSheet, leftOut.modifiedRows);
+  const orig = origRows && withoutColumns(origRows.sheet, leftOut.columns);
+  const mod = modRows && withoutColumns(modRows.sheet, leftOut.columns);
   const pa = prepare(orig, opts);
   const pb = prepare(mod, opts);
-  const pairs = align(origSheet, modSheet, pa.refs, pb.refs, opts);
+  const pairs = align(origRows?.sheet ?? null, modRows?.sheet ?? null, pa.refs, pb.refs, opts);
   const counts = emptyCounts();
   const rows: AlignedRow[] = new Array(pairs.length);
 
   for (let k = 0; k < pairs.length; k++) {
     const { orig: o, mod: m } = pairs[k]!;
+    const origIndex = origRows && o !== -1 ? origRows.fullIndex(o) : -1;
+    const modIndex = modRows && m !== -1 ? modRows.fullIndex(m) : -1;
     if (o === -1) {
       const cells = oneSidedCells(mod?.rows.at(m), "added", opts);
       counts.addedRows++;
       counts.addedCells += cells.length;
-      rows[k] = { orig: -1, mod: m, status: "added", cells };
+      rows[k] = { orig: -1, mod: modIndex, status: "added", cells };
     } else if (m === -1) {
       const cells = oneSidedCells(orig?.rows.at(o), "removed", opts);
       counts.removedRows++;
       counts.removedCells += cells.length;
-      rows[k] = { orig: o, mod: -1, status: "removed", cells };
+      rows[k] = { orig: origIndex, mod: -1, status: "removed", cells };
     } else if (pa.sigs[o] === pb.sigs[m]) {
-      rows[k] = { orig: o, mod: m, status: "same" };
+      rows[k] = { orig: origIndex, mod: modIndex, status: "same" };
     } else {
       const cells = diffRowCells(orig?.rows.at(o), mod?.rows.at(m), opts);
       counts.changedRows++;
@@ -172,7 +186,7 @@ export function diffSheetContents(
         else if (cell.status === "removed") counts.removedCells++;
         else counts.changedCells++;
       }
-      rows[k] = { orig: o, mod: m, status: "changed", cells };
+      rows[k] = { orig: origIndex, mod: modIndex, status: "changed", cells };
     }
   }
 

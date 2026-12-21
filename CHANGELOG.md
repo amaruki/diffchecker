@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Hidden columns:** **Columns** above the spreadsheet result chooses which columns of a sheet are shown and compared. Differences in hidden columns are ignored, so showing only an ID column leaves only ID differences. With **Key column** row matching, these are the added and removed IDs.
+- **Rows set aside:** Click row numbers in the spreadsheet result to select rows on either side, then set them aside. They leave the comparison and move to the **Rows** list, and the rows below match again. Any row can be put back.
 - **Search in the spreadsheet result:** Finds text in the current sheet on both sides, underlines the matches, and moves between them with `Enter` and `Shift+Enter`.
 - **Full view:** The spreadsheet result can fill the window. `Escape` closes it.
 
