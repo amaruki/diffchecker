@@ -5,7 +5,7 @@ This document details the internal design, worker communication model, state mac
 ## Module Layout
 
 ```text
-src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport, hiddenColumns, setAsideRows, searchGrid
+src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport, hiddenColumns, setAsideRows, searchGrid, filterRows
 src/core/xlsx/ Streaming .xlsx reader: limits, zip, xml, styles, sharedStrings, sharedFormula, sheet
 src/text/      Pure text & JSON logic: lines, inline (word diff), json, diffText, pack, decode, view
 src/worker/    Web Workers (diff.worker.ts, text.worker.ts); typed protocols; main-thread clients
@@ -26,6 +26,7 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 - **Hidden columns are a comparison option.** `withoutColumns` (`src/core/hiddenColumns.ts`) gives the diff engine a sheet without them, so signatures, alignment, and counts all ignore them. Only key-column matching still reads the full row. They are stored per sheet name and reset when a new pair is loaded.
 - **Set-aside rows are a comparison option.** `withoutRows` (`src/core/setAsideRows.ts`) moves the remaining rows up, so every matching mode pairs them again, and maps the result back to the row numbers of the file. They are stored per file and sheet name: they follow the file when the sides are swapped, and reset when that file is replaced.
 - **Search runs in the worker.** `searchGrid` scans the joined raw text once per side, then checks the displayed text only of cells whose number format can change it. The main thread turns the matching cell indexes into stops in display order.
+- **The filter only changes what is shown.** `filterRows` runs in the worker and returns one mark per row and side. The main thread combines the marks with the aligned rows, so the diff, its counts, and later changes to the options do not need a new filter run.
 - **Hash-based row & line alignment.** Each row/line receives a normalized signature and a 53-bit hash (`cyrb53` in `src/core/hash.ts`). Alignment (`src/core/align.ts`) uses hash maps and a longest-increasing-subsequence (patience diff) pass rather than quadratic nested loops. Equal hashes are confirmed by comparing signatures, so hash collisions cannot hide differences.
 - **Virtualized panes.** `@tanstack/react-virtual` virtualizes rows and columns in both panes (`DiffGrid` and `TextPane`), keeping scroll interactions responsive on large files.
 
@@ -55,14 +56,14 @@ Comparison states: `idle`, `running`, `done`, `failed`.
 
 There are no terminal states. The machine rejects every other transition, including stale worker responses. See `src/state/machine.ts` and `tests/machine.test.ts`.
 
-Search states (`src/ui/sheetSearch.ts`): `idle`, `searching`, `done`, `failed`.
+Search and filter states (`src/ui/useWorkerRequest.ts`): `idle`, `running`, `done`, `failed`. The request is the query for a search, and the conditions for a filter.
 
 | From | Event | Actor | Guard | To |
 |---|---|---|---|---|
-| any | query, sheet, hidden columns, or compare mode changes | user | query is empty | `idle` |
-| any | query, sheet, hidden columns, or compare mode changes | user | query is not empty | `searching` |
-| `searching` | search finishes | worker | no newer search | `done` |
-| `searching` | search fails, or the worker stops | worker | no newer search | `failed` |
+| any | the request or its sheet changes | user | the request is empty | `idle` |
+| any | the request or its sheet changes | user | the request is not empty | `running` |
+| `running` | the request finishes | worker | no newer request | `done` |
+| `running` | the request fails, or the worker stops | worker | no newer request | `failed` |
 
 There are no terminal states.
 
@@ -149,7 +150,7 @@ Text & JSON mode (measured with `bun`; same engine runs in the worker):
 - **Row order.** A sheet whose rows are not in ascending order is rejected with a message. Excel always writes them in order.
 - **Very tall results.** Chrome limits an element to about 33.5 million pixels, so a comparison with more than about 1.19 million aligned rows cannot scroll to its last rows. *Future:* scale the scroll position.
 - **No cancellation.** When options change during a diff, the worker finishes the stale diff before starting the new one, and the main thread drops the stale result. *Future:* run the diff in chunks with a cancellation check, or terminate and recreate the worker.
-- **Search waits for the diff.** The worker handles one request at a time, so a search started during a comparison runs after it. *Future:* search in a second worker.
+- **Search and filter wait for the diff.** The worker handles one request at a time, so a search or filter started during a comparison runs after it. *Future:* run them in a second worker.
 - **Signatures are not cached.** Changing only the row-matching mode recomputes every row signature (~0.5 s per 50k-row side). *Future:* cache signatures per normalization-options key.
 - **Columns align by position.** An inserted column shows as a change in every row. *Future:* add header-based column matching.
 - **Single key column.** Composite keys are not supported.

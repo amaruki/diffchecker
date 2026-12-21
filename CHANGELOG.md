@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Hidden columns:** **Columns** above the spreadsheet result chooses which columns of a sheet are shown and compared. Differences in hidden columns are ignored, so showing only an ID column leaves only ID differences. With **Key column** row matching, these are the added and removed IDs.
 - **Rows set aside:** Click row numbers in the spreadsheet result to select rows on either side, then set them aside. They leave the comparison and move to the **Rows** list, and the rows below match again. Any row can be put back.
+- **Filter in the spreadsheet result:** Shows only the rows whose column values meet one or more conditions, such as "Status equals Closed". A row shows when either side meets them all. The comparison and its counts do not change.
 - **Search in the spreadsheet result:** Finds text in the current sheet on both sides, underlines the matches, and moves between them with `Enter` and `Shift+Enter`.
 - **Full view:** The spreadsheet result can fill the window. `Escape` closes it.
 

@@ -4,16 +4,17 @@
  * Keeps the last parsed workbook per side so option changes re-run only the diff.
  */
 import { diffWorkbooks } from "../core/diffWorkbook";
-import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables, type PackedWorkbook } from "../core/pack";
+import { filterRows } from "../core/filterRows";
+import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables, type PackedGrid, type PackedWorkbook } from "../core/pack";
 import { parseWorkbook } from "../core/parse";
 import { searchGrid } from "../core/searchGrid";
 import { WorkbookParseError } from "../core/xlsx/limits";
-import type { SearchResponse, Side, WorkerRequest, WorkerResponse } from "./protocol";
+import type { QueryResponse, Side, WorkerRequest, WorkerResponse } from "./protocol";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const books: Partial<Record<Side, PackedWorkbook>> = {};
 
-function reply(msg: WorkerResponse | SearchResponse, transfer: Transferable[] = []): void {
+function reply(msg: WorkerResponse | QueryResponse, transfer: Transferable[] = []): void {
   scope.postMessage(msg, transfer);
 }
 
@@ -55,17 +56,28 @@ function handleDiff(req: Extract<WorkerRequest, { type: "diff" }>): void {
   }
 }
 
+/** Null when the side has no such sheet. */
+const gridOf = (side: Side, index: number): PackedGrid | null => books[side]?.sheets[index]?.grid ?? null;
+
 function handleSearch({ id, search }: Extract<WorkerRequest, { type: "search" }>): void {
   try {
-    const hitsIn = (side: Side, index: number): Int32Array<ArrayBuffer> => {
-      const sheet = books[side]?.sheets[index];
-      return sheet ? searchGrid(sheet.grid, search) : new Int32Array(0);
-    };
-    const original = hitsIn("original", search.origIndex);
-    const modified = hitsIn("modified", search.modIndex);
+    const hitsIn = (grid: PackedGrid | null) => (grid ? searchGrid(grid, search) : new Int32Array(0));
+    const original = hitsIn(gridOf("original", search.origIndex));
+    const modified = hitsIn(gridOf("modified", search.modIndex));
     reply({ type: "searched", id, hits: { original, modified } }, [original.buffer, modified.buffer]);
   } catch (err) {
-    reply({ type: "search-error", id, message: messageOf(err) });
+    reply({ type: "query-error", id, message: messageOf(err) });
+  }
+}
+
+function handleFilter({ id, filter }: Extract<WorkerRequest, { type: "filter" }>): void {
+  try {
+    const rowsIn = (grid: PackedGrid | null) => (grid ? filterRows(grid, filter.conditions) : new Uint8Array(0));
+    const original = rowsIn(gridOf("original", filter.origIndex));
+    const modified = rowsIn(gridOf("modified", filter.modIndex));
+    reply({ type: "filtered", id, rows: { original, modified } }, [original.buffer, modified.buffer]);
+  } catch (err) {
+    reply({ type: "query-error", id, message: messageOf(err) });
   }
 }
 
@@ -90,6 +102,9 @@ async function handle(req: WorkerRequest): Promise<void> {
       break;
     case "search":
       handleSearch(req);
+      break;
+    case "filter":
+      handleFilter(req);
       break;
     case "swap":
       handleSwap();

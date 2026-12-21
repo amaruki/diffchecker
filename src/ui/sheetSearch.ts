@@ -1,56 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import type { PackedGrid, PackedRows } from "../core/pack";
 import type { SheetHits, SheetSearch } from "../worker/protocol";
 import { MAX_COLUMN_INDEX } from "./columns";
 import { lowerBound } from "./navigation";
+import { useWorkerRequest, type RequestState } from "./useWorkerRequest";
 
 const TYPING_PAUSE_MS = 300;
 const COLUMNS = MAX_COLUMN_INDEX + 1;
 const NO_CELLS = new Int32Array(0);
 
-export type SearchState =
-  | { status: "idle" }
-  | { status: "searching" }
-  | { status: "done"; hits: SheetHits }
-  | { status: "failed"; error: string };
+export type SearchState = RequestState<SheetHits>;
 
-const IDLE: SearchState = { status: "idle" };
-
-/**
- * Search one sheet pair in the worker after typing pauses. A new search waits for the one in
- * progress, so fast typing on a large sheet cannot fill the worker's queue with stale searches.
- */
+/** Search one sheet pair in the worker after typing pauses. */
 export function useSheetSearch(run: (search: SheetSearch) => Promise<SheetHits>, search: SheetSearch): SearchState {
   const { query, origIndex, modIndex, hidden, formulas } = search;
-  const [state, setState] = useState<SearchState>(IDLE);
-  const inProgress = useRef<Promise<unknown>>(Promise.resolve());
-
-  useEffect(() => {
-    if (query === "") {
-      setState(IDLE);
-      return;
-    }
-    setState({ status: "searching" });
-    let stale = false;
-    const start = async () => {
-      await inProgress.current;
-      if (stale) return;
-      const request = run({ query, origIndex, modIndex, hidden, formulas }).then(
-        (hits): SearchState => ({ status: "done", hits }),
-        (error: Error): SearchState => ({ status: "failed", error: error.message }),
-      );
-      inProgress.current = request;
-      const next = await request;
-      if (!stale) setState(next);
-    };
-    const timer = setTimeout(() => void start(), TYPING_PAUSE_MS);
-    return () => {
-      stale = true;
-      clearTimeout(timer);
-    };
-  }, [run, query, origIndex, modIndex, hidden, formulas]);
-
-  return state;
+  const request = useMemo(
+    () => (query === "" ? null : { query, origIndex, modIndex, hidden, formulas }),
+    [query, origIndex, modIndex, hidden, formulas],
+  );
+  return useWorkerRequest(run, request, TYPING_PAUSE_MS);
 }
 
 /** A matching cell position as one sortable number: visible row first, then column. */
@@ -97,7 +65,7 @@ export function useSearchStops(
   right: PackedGrid | null,
 ): Float64Array {
   return useMemo(
-    () => (state.status === "done" ? searchStops(state.hits, rows, visible, left, right) : new Float64Array(0)),
+    () => (state.status === "done" ? searchStops(state.result, rows, visible, left, right) : new Float64Array(0)),
     [state, rows, visible, left, right],
   );
 }

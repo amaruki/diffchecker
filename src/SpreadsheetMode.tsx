@@ -35,7 +35,7 @@ import type { RowsBySide } from "./ui/SetAsideControls";
 import { spreadsheetSample } from "./ui/samples";
 import { useExpanded } from "./ui/useExpanded";
 import { DiffWorkerClient } from "./worker/client";
-import type { SheetSearch, Side, WorkerResponse } from "./worker/protocol";
+import type { SheetFilter, SheetSearch, Side, WorkerResponse } from "./worker/protocol";
 
 const ACCEPTED_EXTENSION = /\.(xlsx|xlsm)$/i;
 
@@ -294,6 +294,11 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
       client && !workerError ? client.search(search) : Promise.reject(new Error("The comparison engine is not running.")),
     [client, workerError],
   );
+  const onFilter = useCallback(
+    (filter: SheetFilter) =>
+      client && !workerError ? client.filter(filter) : Promise.reject(new Error("The comparison engine is not running.")),
+    [client, workerError],
+  );
   const onHiddenColumnsChange = (sheet: PackedSheetDiff, columns: number[]) =>
     setOptions((o) => ({ ...o, hiddenColumns: setHiddenColumns(o.hiddenColumns, sheet.origName, sheet.modName, columns) }));
   const onSetAsideRowsChange = (sheet: PackedSheetDiff, rows: RowsBySide) =>
@@ -545,6 +550,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
                     onHiddenColumnsChange={onHiddenColumnsChange}
                     onSetAsideRowsChange={onSetAsideRowsChange}
                     onSearch={onSearch}
+                    onFilter={onFilter}
                     expanded={isExpanded}
                     onExpandedChange={setExpanded}
                   />

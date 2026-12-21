@@ -1,25 +1,25 @@
 import type { DiffOptions } from "../core/types";
-import type { SearchResponse, SheetHits, SheetSearch, Side, WorkerRequest, WorkerResponse } from "./protocol";
+import type { QueryResponse, SheetFilter, SheetHits, SheetRowMasks, SheetSearch, Side, WorkerRequest, WorkerResponse } from "./protocol";
 
 /**
  * Main-thread handle to the diff worker. Assigns request ids and forwards every
- * response to one listener; the state machine decides which ids are current. Searches are
- * the exception: they change no shared state, so each returns a promise to its caller.
+ * response to one listener; the state machine decides which ids are current. Searches and
+ * filters are the exception: they change no shared state, so each returns a promise.
  */
 export class DiffWorkerClient {
   private readonly worker: Worker;
   private nextId = 1;
-  private readonly searches = new Map<number, { resolve: (hits: SheetHits) => void; reject: (error: Error) => void }>();
+  private readonly queries = new Map<number, { resolve: (msg: QueryResponse) => void; reject: (error: Error) => void }>();
 
   constructor(onResponse: (msg: WorkerResponse) => void, onCrash: (message: string) => void) {
     this.worker = new Worker(new URL("./diff.worker.ts", import.meta.url), { type: "module" });
-    this.worker.onmessage = (e: MessageEvent<WorkerResponse | SearchResponse>) => {
+    this.worker.onmessage = (e: MessageEvent<WorkerResponse | QueryResponse>) => {
       const msg = e.data;
-      if (msg.type === "searched" || msg.type === "search-error") this.settleSearch(msg);
+      if (msg.type === "searched" || msg.type === "filtered" || msg.type === "query-error") this.settleQuery(msg);
       else onResponse(msg);
     };
     const crash = (message: string): void => {
-      this.rejectSearches(message);
+      this.rejectQueries(message);
       onCrash(message);
     };
     this.worker.onerror = (e: ErrorEvent) => crash(e.message || "The diff worker stopped unexpectedly.");
@@ -44,13 +44,16 @@ export class DiffWorkerClient {
     return id;
   }
 
-  /** Runs after every earlier request, so a search during a comparison waits for it. */
-  search(search: SheetSearch): Promise<SheetHits> {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.searches.set(id, { resolve, reject });
-      this.post({ type: "search", id, search });
-    });
+  async search(search: SheetSearch): Promise<SheetHits> {
+    const msg = await this.query((id) => ({ type: "search", id, search }));
+    if (msg.type !== "searched") throw new Error(`Unexpected reply to a search: ${msg.type}`);
+    return msg.hits;
+  }
+
+  async filter(filter: SheetFilter): Promise<SheetRowMasks> {
+    const msg = await this.query((id) => ({ type: "filter", id, filter }));
+    if (msg.type !== "filtered") throw new Error(`Unexpected reply to a filter: ${msg.type}`);
+    return msg.rows;
   }
 
   /** Call only when the state machine accepted SWAPPED, so both sides stay in step. */
@@ -60,20 +63,29 @@ export class DiffWorkerClient {
 
   terminate(): void {
     this.worker.terminate();
-    this.rejectSearches("The comparison engine stopped.");
+    this.rejectQueries("The comparison engine stopped.");
   }
 
   /** A stopped worker answers nothing, so its callers would wait forever. */
-  private rejectSearches(message: string): void {
-    for (const { reject } of this.searches.values()) reject(new Error(message));
-    this.searches.clear();
+  private rejectQueries(message: string): void {
+    for (const { reject } of this.queries.values()) reject(new Error(message));
+    this.queries.clear();
   }
 
-  private settleSearch(msg: SearchResponse): void {
-    const pending = this.searches.get(msg.id);
-    this.searches.delete(msg.id);
-    if (msg.type === "searched") pending?.resolve(msg.hits);
-    else pending?.reject(new Error(msg.message));
+  /** Runs after every earlier request, so a query during a comparison waits for it. */
+  private query(request: (id: number) => WorkerRequest): Promise<QueryResponse> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.queries.set(id, { resolve, reject });
+      this.post(request(id));
+    });
+  }
+
+  private settleQuery(msg: QueryResponse): void {
+    const pending = this.queries.get(msg.id);
+    this.queries.delete(msg.id);
+    if (msg.type === "query-error") pending?.reject(new Error(msg.message));
+    else pending?.resolve(msg);
   }
 
   private post(msg: WorkerRequest, transfer: Transferable[] = []): void {

@@ -4,7 +4,7 @@
  *  - Strict production CSP in dist/index.html (no inline scripts) and HTTP CSP on worker scripts
  *  - Zero console errors, zero uncaught exceptions, zero CSP violations
  *  - Theme switcher, Spreadsheet sample diff, Grid keyboard navigation, Settings toggle,
- *    search, hidden columns, rows set aside, full view,
+ *    search, hidden columns, rows set aside, filter, full view,
  *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, and Text/JSON sample diff
  */
 import { spawn, type Subprocess } from "bun";
@@ -249,7 +249,7 @@ try {
   );
   assert(afterArrowCell !== initialCell, `ArrowRight should move cell selection (stayed on ${initialCell})`);
 
-  // 5. Search, hide a column, set a row aside, and use the full view
+  // 5. Search, hide a column, set a row aside, filter, and use the full view
   await cdp.eval(`(() => {
     const input = document.querySelector('input[aria-label="Search this sheet"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a');
@@ -277,6 +277,20 @@ try {
   await cdp.clickRequired(buttonNamed("Select all"), "Select all rows button");
   await cdp.clickRequired(buttonNamed("Put back 1 row"), "Put back button");
   await cdp.waitFor(`${firstRowNumber}?.textContent === '1' && !document.body.innerText.includes('1 set aside')`, "row 1 back in the grid");
+
+  await cdp.clickRequired(buttonNamed("Filter"), "Filter button");
+  await cdp.waitFor(`document.querySelector('input[aria-label="Value"]')`, "filter value field");
+  const firstCell = await cdp.eval<string>(`document.querySelector('[data-k="0"][data-c="0"]').textContent`);
+  await cdp.eval(`(() => {
+    const input = document.querySelector('input[aria-label="Value"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(firstCell)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await cdp.clickRequired(buttonNamed("Apply"), "Apply filter button");
+  await cdp.waitFor(`/Filter1 row$/.test([...document.querySelectorAll('button')].find(b => b.textContent?.startsWith('Filter'))?.textContent ?? '')`, "one filtered row");
+  await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.startsWith('Filter'))`, "Filter button");
+  await cdp.clickRequired(buttonNamed("Clear filter"), "Clear filter button");
+  await cdp.waitFor(buttonNamed("Filter"), "filter to clear");
 
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Full view')`, "Full view button");
   await cdp.waitFor(`document.querySelector('header').inert`, "covered page header to become inert");
@@ -335,7 +349,7 @@ try {
   );
 
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
-  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Rows set aside, Full view, Save/Report/Delete, and Text/JSON verified with 0 errors.");
+  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Rows set aside, Filter, Full view, Save/Report/Delete, and Text/JSON verified with 0 errors.");
 } finally {
   cdp?.close();
   chrome?.kill();

@@ -3,13 +3,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { resultLayout, resultPlaceholder } from "./styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FilterCondition } from "../core/filterRows";
 import { hiddenColumnsOf } from "../core/hiddenColumns";
 import { cellIndex, cellText, ROW_STATUS, type PackedSheet, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
 import { setAsideRowsOf } from "../core/setAsideRows";
 import type { DiffOptions, WorkbookSide } from "../core/types";
-import type { SheetHits, SheetSearch } from "../worker/protocol";
+import type { SheetFilter, SheetHits, SheetRowMasks, SheetSearch } from "../worker/protocol";
 import { CellDetail } from "./CellDetail";
 import { ColumnPicker } from "./ColumnPicker";
+import { FilterControls } from "./FilterControls";
+import { useWorkerRequest } from "./useWorkerRequest";
 import { DiffGrid, type DiffGridHandle, type Selection } from "./DiffGrid";
 import { DiffNav } from "./DiffNav";
 import { useDiffNavigation } from "./navigation";
@@ -34,20 +37,25 @@ interface DiffViewProps {
   onHiddenColumnsChange: (sheet: PackedSheetDiff, columns: number[]) => void;
   onSetAsideRowsChange: (sheet: PackedSheetDiff, rows: RowsBySide) => void;
   onSearch: (search: SheetSearch) => Promise<SheetHits>;
+  onFilter: (filter: SheetFilter) => Promise<SheetRowMasks>;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
 }
 
 const SAME = ROW_STATUS.indexOf("same");
 
-function visibleRows(sheet: PackedSheetDiff, onlyDiffs: boolean): Int32Array {
-  const { status, length } = sheet.rows;
-  if (!onlyDiffs) return Int32Array.from({ length }, (_, i) => i);
+const NO_CONDITIONS: readonly FilterCondition[] = [];
+
+/** Rows to show. A pair passes the filter when either side does, so a changed value cannot hide its row. */
+function visibleRows({ rows }: PackedSheetDiff, onlyDiffs: boolean, masks: SheetRowMasks | null): Int32Array {
+  const out = new Int32Array(rows.length);
   let n = 0;
-  for (let k = 0; k < length; k++) if (status[k] !== SAME) n++;
-  const out = new Int32Array(n);
-  for (let k = 0, j = 0; k < length; k++) if (status[k] !== SAME) out[j++] = k;
-  return out;
+  for (let k = 0; k < rows.length; k++) {
+    if (onlyDiffs && rows.status[k] === SAME) continue;
+    if (masks && masks.original[rows.orig[k]!] !== 1 && masks.modified[rows.mod[k]!] !== 1) continue;
+    out[n++] = k;
+  }
+  return out.slice(0, n);
 }
 
 /** Positions (indexes into `visible`) of rows that differ. Sorted ascending. */
@@ -90,12 +98,15 @@ export function DiffView({
   onHiddenColumnsChange,
   onSetAsideRowsChange,
   onSearch,
+  onFilter,
   expanded,
   onExpandedChange,
 }: DiffViewProps) {
   const [active, setActive] = useState(() => initialSheet(diff));
   const [selected, setSelected] = useState<Selection | null>(null);
   const [rowSelection, setRowSelection] = useState<RowSelection>(NO_ROWS_SELECTED);
+  /** Filter conditions per sheet pair, because columns differ between sheets. */
+  const [filters, setFilters] = useState<Readonly<Record<string, readonly FilterCondition[]>>>({});
   const [searchText, setSearchText] = useState("");
   const gridRef = useRef<DiffGridHandle>(null);
 
@@ -109,7 +120,16 @@ export function DiffView({
   const sheet = diff.sheets[Math.min(active, diff.sheets.length - 1)]!;
   const left = sheet.origIndex >= 0 ? (original.sheets[sheet.origIndex] ?? null) : null;
   const right = sheet.modIndex >= 0 ? (modified.sheets[sheet.modIndex] ?? null) : null;
-  const visible = useMemo(() => visibleRows(sheet, onlyDiffs), [sheet, onlyDiffs]);
+  const { origIndex, modIndex } = sheet;
+  const pairKey = `${origIndex}:${modIndex}`;
+  const conditions = filters[pairKey] ?? NO_CONDITIONS;
+  const filterRequest = useMemo(
+    () => (conditions.length === 0 ? null : { origIndex, modIndex, conditions }),
+    [origIndex, modIndex, conditions],
+  );
+  const filter = useWorkerRequest(onFilter, filterRequest, 0);
+  const masks = filter.status === "done" ? filter.result : null;
+  const visible = useMemo(() => visibleRows(sheet, onlyDiffs, masks), [sheet, onlyDiffs, masks]);
   const hidden = hiddenColumnsOf(options.hiddenColumns, sheet.origName, sheet.modName);
   const setAside: RowsBySide = {
     original: setAsideRowsOf(options.setAsideRows, "original", sheet.origName),
@@ -167,17 +187,21 @@ export function DiffView({
   const onSelectRow = (side: WorkbookSide, k: number, extend: boolean) =>
     setRowSelection((current) => selectRow(current, sheet.rows, visible, side, k, extend));
 
+  const header = (c: number) => headerText(right, c) || headerText(left, c);
+
   const selectSheet = (i: number) => {
     setActive(i);
     setSelected(null);
     setRowSelection(NO_ROWS_SELECTED);
   };
 
-  const emptyText = onlyDiffs
-    ? "No rows with differences in this sheet."
-    : setAside.original.length + setAside.modified.length > 0
-      ? "Every row of this sheet is set aside."
-      : "This sheet is empty on both sides.";
+  const emptyText = masks
+    ? "No rows match the filter."
+    : onlyDiffs
+      ? "No rows with differences in this sheet."
+      : setAside.original.length + setAside.modified.length > 0
+        ? "Every row of this sheet is set aside."
+        : "This sheet is empty on both sides.";
 
   return (
     <section className={`${resultLayout} data-[stale=true]:opacity-75`} data-stale={stale}>
@@ -226,10 +250,19 @@ export function DiffView({
             current={visibleSelection ? stopKey(currentPos, visibleSelection.col) : -1}
             onGoTo={goToMatch}
           />
+          <FilterControls
+            key={`filter:${active}`}
+            columnCount={sheet.colCount}
+            header={header}
+            conditions={conditions}
+            onChange={(next) => setFilters({ ...filters, [pairKey]: next })}
+            state={filter}
+            shownRows={visible.length}
+          />
           <ColumnPicker
             key={`columns:${active}`}
             columnCount={sheet.colCount}
-            header={(c) => headerText(right, c) || headerText(left, c)}
+            header={header}
             hidden={hidden}
             onChange={(next) => onHiddenColumnsChange(sheet, next)}
           />
@@ -279,7 +312,7 @@ export function DiffView({
           rightSheet={sheet.modName ?? "(sheet not present)"}
           visible={visible}
           columns={columns}
-          hits={search.status === "done" ? search.hits : null}
+          hits={search.status === "done" ? search.result : null}
           selected={visibleSelection}
           onSelect={setSelected}
           selectedRows={rowSelection.rows}

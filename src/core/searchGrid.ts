@@ -75,6 +75,14 @@ function displayMatcher(grid: PackedGrid, format: CellFormat, query: string): (i
   };
 }
 
+/** Tests one cell at a time by the same rule as `searchGrid`. `query` is in lower case. */
+export function cellMatcher(grid: PackedGrid, query: string): (i: number) => boolean {
+  const shown = grid.formats.map((format) => displayMatcher(grid, format, query));
+  return (i) =>
+    (!isDateSerial(grid, i) && cellRaw(grid, i).toLowerCase().includes(query)) ||
+    (hasFormattedText(grid, i) && shown[grid.formatIds[i]!]!(i));
+}
+
 /** Mark every cell whose slice of `text` contains the pattern. One scan of the joined text is far faster than one per cell. */
 function markMatches(text: string, ends: Int32Array, pattern: RegExp, found: Uint8Array): void {
   pattern.lastIndex = 0;

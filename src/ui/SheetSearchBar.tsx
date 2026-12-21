@@ -48,7 +48,7 @@ export function SheetSearchBar({ text, onTextChange, state, stops, current, onGo
           }}
         />
       </div>
-      {state.status === "searching" && (
+      {state.status === "running" && (
         <span className="text-xs text-muted-foreground" role="status">
           <span className={spinner} /> Searching…
         </span>
