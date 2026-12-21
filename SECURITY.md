@@ -12,7 +12,7 @@ Diffcheck is designed as a **100% client-side, local-only** application:
 
 Because Diffcheck parses untrusted user-supplied `.xlsx`/`.xlsm`, JSON, text, and saved report files locally, the codebase includes defenses tested in `tests/hardening.test.ts`:
 
-- **ZIP & OOXML pre-flight validation:** Checks Central Directory headers before invoking SheetJS to reject decompression bombs, oversized buffers, and non-OOXML archives.
+- **ZIP & OOXML pre-flight validation:** Checks Central Directory headers before inflating anything to reject decompression bombs, oversized buffers, and non-OOXML archives.
 - **Gzip stream limits:** Saved report decompression aborts oversized streams incrementally and rejects malformed payloads or prototype-pollution keys (`__proto__`).
 - **JSON nesting cap & scan budgets:** Guards against stack overflows on deeply nested JSON and `O(N^2)` worst-case alignment inputs.
 - **Binary & size guards:** Rejects files over 100 MB, binary NUL bytes, and unsupported UTF-32/binary UTF-16 inputs in Text & JSON mode.

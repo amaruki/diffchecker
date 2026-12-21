@@ -5,7 +5,8 @@ This document details the internal design, worker communication model, state mac
 ## Module Layout
 
 ```text
-src/core/      Pure spreadsheet logic, no DOM: parse (SheetJS), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport
+src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, align, diffSheet, diffWorkbook, pack, workbookReport
+src/core/xlsx/ Streaming .xlsx reader: limits, zip, xml, styles, sharedStrings, sharedFormula, sheet
 src/text/      Pure text & JSON logic: lines, inline (word diff), json, diffText, pack, decode, view
 src/worker/    Web Workers (diff.worker.ts, text.worker.ts); typed protocols; main-thread clients
 src/state/     Explicit state machines (machine.ts, textMachine.ts) and browser persistence (IndexedDB / localStorage / gzip report encoding)
@@ -19,7 +20,9 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 ## Core Design Principles
 
 - **The worker owns parsing and diffing.** Each mode delegates heavy parsing and diff computation to a dedicated Web Worker (`src/worker/diff.worker.ts` and `src/worker/text.worker.ts`). In spreadsheet mode, the worker keeps the parsed workbooks in memory so changing comparison options re-runs only the diff.
-- **Zero-copy packed transfer.** `structuredClone` of 600k cell objects takes ~2 s in V8 (roughly half on the main thread). Instead, the worker packs sheets and diff results into typed arrays (transferred zero-copy) plus one concatenated string per field (`src/core/pack.ts`).
+- **Streaming parse into packed grids.** Each worksheet inflates in small chunks (`DecompressionStream`), passes through a tokenizer (`src/core/xlsx/xml.ts`), and goes straight into a `PackedGrid`. No step holds a whole sheet's XML, which can exceed V8's string limit, or one object per cell. SheetJS supplies only the number formatter and address helpers.
+- **Zero-copy packed transfer.** `structuredClone` of 600k cell objects takes ~2 s in V8 (roughly half on the main thread). Instead, sheets and diff results are typed arrays (transferred zero-copy) plus one concatenated string per field (`src/core/pack.ts`). The diff engine decodes one row at a time from the same encoding.
+- **Display text on demand.** A grid stores raw values and a number format index. `cellText` formats a cell only when the UI reads it.
 - **Hash-based row & line alignment.** Each row/line receives a normalized signature and a 53-bit hash (`cyrb53` in `src/core/hash.ts`). Alignment (`src/core/align.ts`) uses hash maps and a longest-increasing-subsequence (patience diff) pass rather than quadratic nested loops. Equal hashes are confirmed by comparing signatures, so hash collisions cannot hide differences.
 - **Virtualized panes.** `@tanstack/react-virtual` virtualizes rows and columns in both panes (`DiffGrid` and `TextPane`), keeping scroll interactions responsive on large files.
 
@@ -81,7 +84,8 @@ No terminal states. `transitionText` returns `null` for every other transition. 
   - Production builds inject a `<meta http-equiv="Content-Security-Policy">` tag into `dist/index.html` enforcing `default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' data:`, `font-src 'self'`, `worker-src 'self'`, `connect-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`.
   - Dedicated Web Workers do not inherit HTML `<meta>` CSP tags; static hosts should serve all assets (including `/assets/*.worker-*.js`) with the HTTP `Content-Security-Policy` (plus `frame-ancestors 'none'`) and `X-Frame-Options: DENY` headers configured in `vite.config.ts`.
 - **Parser & Input Defenses (`tests/hardening.test.ts`):**
-  - Pre-flight Central Directory checks on `.xlsx`/`.xlsm` ZIP buffers reject decompression bombs, non-OOXML ZIPs missing `[Content_Types].xml`, and oversized buffers before SheetJS runs.
+  - Pre-flight Central Directory checks on `.xlsx`/`.xlsm` ZIP buffers reject decompression bombs, non-OOXML ZIPs missing `[Content_Types].xml`, and oversized buffers before anything is inflated. The inflated bytes are counted again while streaming, because declared sizes can be forged.
+  - Limits in `src/core/xlsx/limits.ts` cap inflated size, cells, rows, and text per workbook.
   - Alignment scan budgets guard against `O(N^2)` edge-peeling inputs.
   - JSON parsing enforces a maximum nesting depth (`MAX_JSON_DEPTH`) without overflowing the call stack and falls back cleanly to plain text.
   - Text decoding rejects binary files (NUL bytes in the first 8,000 bytes), files over 100 MB, UTF-32 BOMs, and UTF-16 binary NUL code units.
@@ -93,10 +97,19 @@ Spreadsheet mode (50,000 × 12 sample pair, production build, Chrome):
 
 | Step | Time | Thread |
 |---|---|---|
-| Parse one file (SheetJS) | 12–16 s | worker |
+| Parse one file | 8–10 s on a busy machine | worker |
 | Diff (aligned mode) | 1.4–2.1 s | worker |
 | Longest main-thread task while loading | 143 ms | main |
 | Scroll jumps through the grid | no tasks over 50 ms | main |
+
+Two generated 55.5 MB workbooks (358 MB expanded, 600,001 × 14, 8.4 million cells each), same setup:
+
+| Step | 120 changed rows | No rows in common |
+|---|---|---|
+| Load both files | 58 s | 51 s |
+| Diff (aligned mode) | 19 s | 37 s |
+| Longest main-thread task | 317 ms | 383 ms |
+| Peak renderer memory | 1.8 GB | 2.1 GB |
 
 Text & JSON mode (measured with `bun`; same engine runs in the worker):
 
@@ -110,14 +123,16 @@ Text & JSON mode (measured with `bun`; same engine runs in the worker):
 
 ### Spreadsheet Mode
 
-- **Parse time.** SheetJS takes 12–16 s per 50k-row file, and one worker parses both files sequentially. *Future:* use one worker per side, or switch to a streaming XML parser.
+- **Parse time.** One worker parses both files sequentially, which also halves the peak memory. *Future:* use one worker per side when the files are small.
+- **Row order.** A sheet whose rows are not in ascending order is rejected with a message. Excel always writes them in order.
+- **Very tall results.** Chrome limits an element to about 33.5 million pixels, so a comparison with more than about 1.19 million aligned rows cannot scroll to its last rows. *Future:* scale the scroll position.
 - **No cancellation.** When options change during a diff, the worker finishes the stale diff before starting the new one, and the main thread drops the stale result. *Future:* run the diff in chunks with a cancellation check, or terminate and recreate the worker.
 - **Signatures are not cached.** Changing only the row-matching mode recomputes every row signature (~0.5 s per 50k-row side). *Future:* cache signatures per normalization-options key.
 - **Columns align by position.** An inserted column shows as a change in every row. *Future:* add header-based column matching.
 - **Single key column.** Composite keys are not supported.
 - **Large regions without anchors.** When more than 1,000,000 row pairs (`rows × rows`) share no unique row, those rows pair by position instead of an exact LCS.
 - **Large merged ranges.** Ranges with more than 100,000 cells are compared, but their covered cells are not dotted in the grid.
-- **Memory.** The main thread holds a packed copy of both workbooks, and the worker holds the object model.
+- **Memory.** The main thread holds a packed copy of both workbooks, and the worker holds a second one.
 - **Sheet types.** Only `.xlsx` and `.xlsm` are accepted. Chart sheets appear as empty sheets.
 
 ### Text & JSON Mode

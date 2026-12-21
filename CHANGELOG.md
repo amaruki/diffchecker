@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Large workbooks:** `.xlsx` files now stream into a compact grid instead of an object per cell. The limits rise from 350 MB to 2 GB of expanded data and from 2,000,000 to 15,000,000 cells per workbook. This needs a browser with `DecompressionStream("deflate-raw")`: Chrome 103, Firefox 113, Safari 16.4, or later.
+
+### Fixed
+
+- Two different out-of-range dates no longer compare as equal.
+- A workbook with a missing or truncated sheet now shows an error instead of an empty sheet.
+
 ## [1.0.0] - 2026-11-24
 
 ### Added
