@@ -1,6 +1,7 @@
-import { diffSheetContents as diffPackedSheets, type LeftOut, type SheetContentDiff } from "../src/core/diffSheet";
-import { diffWorkbooks as diffPackedWorkbooks } from "../src/core/diffWorkbook";
+import { diffSheetContents as sheetSteps, type LeftOut, type SheetContentDiff } from "../src/core/diffSheet";
+import { diffWorkbooks as workbookSteps } from "../src/core/diffWorkbook";
 import { GridBuilder, type PackedSheet, type PackedWorkbook } from "../src/core/pack";
+import type { Steps } from "../src/core/steps";
 import type { CellType, DiffOptions, WorkbookDiff } from "../src/core/types";
 
 /** A cell as tests write it. A formula has no leading "=". */
@@ -72,12 +73,19 @@ export function packWorkbook(wb: WorkbookData): PackedWorkbook {
   return { fileName: wb.fileName, sheets: wb.sheets.map(packSheet) };
 }
 
+export function finish<T>(steps: Steps<T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
 export function diffSheetContents(a: SheetData, b: SheetData, options: DiffOptions, leftOut?: LeftOut): SheetContentDiff {
-  return diffPackedSheets(packSheet(a), packSheet(b), options, leftOut);
+  return finish(sheetSteps(packSheet(a), packSheet(b), options, leftOut));
 }
 
 export function diffWorkbooks(a: WorkbookData, b: WorkbookData, options: DiffOptions): WorkbookDiff {
-  return diffPackedWorkbooks(packWorkbook(a), packWorkbook(b), options);
+  return finish(workbookSteps(packWorkbook(a), packWorkbook(b), options));
 }
 
 /** Deep copy so a test can mutate the "modified" side freely. */

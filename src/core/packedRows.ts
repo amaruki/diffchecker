@@ -2,6 +2,7 @@ import { cellDiff, changeKind } from "./cellDiff";
 import { addTextToHash, addToHash, HASH_SEED, IdTable, isSameText } from "./idTable";
 import { canonicalNumber, normalizeFormula, normalizeText, type TextFolding } from "./normalize";
 import { cellFormula, cellIndex, cellRaw, cellType, rawValue, type PackedGrid } from "./pack";
+import type { Steps } from "./steps";
 import type { CellDiff, DiffOptions, WorkbookSide } from "./types";
 import { hashCells } from "./valueHash";
 
@@ -43,13 +44,17 @@ function isSameRaw(a: PackedGrid, i: number, b: PackedGrid, j: number): boolean 
   return isSameText(a.raw, startOf(a.rawEnd, i), a.rawEnd[i]!, b.raw, startOf(b.rawEnd, j), b.rawEnd[j]!);
 }
 
+/** Each takes a few milliseconds. */
+const CELLS_PER_STEP = 65_536;
+const ROWS_PER_STEP = 4096;
+
 type HashesByGrid = ReadonlyMap<PackedGrid, Int32Array>;
 
 /** Hashing every value is most of the work of a comparison, and most option changes do not affect it. */
 const foldedHashes = new WeakMap<PackedGrid, { folding: string; hashes: Int32Array }>();
 
 /** Per cell, a hash that equal values share. */
-function hashesOf(lists: readonly GridRows[], opts: TextFolding): HashesByGrid {
+function* hashesOf(lists: readonly GridRows[], opts: TextFolding): Steps<HashesByGrid> {
   const byGrid = new Map<PackedGrid, Int32Array>();
   const folding = `${opts.ignoreCase}:${opts.trimWhitespace}`;
   for (const { grid } of lists) {
@@ -58,7 +63,10 @@ function hashesOf(lists: readonly GridRows[], opts: TextFolding): HashesByGrid {
     let hashes = isParsed ? grid.valueHashes!.hashes : cached?.folding === folding ? cached.hashes : null;
     if (!hashes) {
       hashes = new Int32Array(grid.cols.length);
-      hashCells(grid, opts, HASH_SEED, hashes, 0, hashes.length);
+      for (let from = 0; from < hashes.length; from += CELLS_PER_STEP) {
+        hashCells(grid, opts, HASH_SEED, hashes, from, Math.min(hashes.length, from + CELLS_PER_STEP));
+        yield;
+      }
       foldedHashes.set(grid, { folding, hashes });
     }
     byGrid.set(grid, hashes);
@@ -187,7 +195,7 @@ function rowRules(opts: DiffOptions, hiddenColumns: readonly number[], valueHash
 }
 
 /** Per list of rows and position, a number that equal rows of every list share. */
-function idsOfRows(lists: readonly GridRows[], rules: RowRules): Int32Array[] {
+function* idsOfRows(lists: readonly GridRows[], rules: RowRules): Steps<Int32Array[]> {
   const total = lists.reduce((sum, { rows }) => sum + rows.length, 0);
   // One numbering for the rows of all lists, in order.
   const listOf = new Uint32Array(total);
@@ -197,10 +205,14 @@ function idsOfRows(lists: readonly GridRows[], rules: RowRules): Int32Array[] {
   let item = 0;
   for (const [list, { grid, rows }] of lists.entries()) {
     const ids = new Int32Array(rows.length);
-    for (let r = 0; r < ids.length; r++, item++) {
-      listOf[item] = list;
-      rowOf[item] = rows[r]!;
-      ids[r] = table.id(rules.hashRow(grid, rows[r]!), item);
+    for (let from = 0; from < ids.length; from += ROWS_PER_STEP) {
+      const to = Math.min(ids.length, from + ROWS_PER_STEP);
+      for (let r = from; r < to; r++, item++) {
+        listOf[item] = list;
+        rowOf[item] = rows[r]!;
+        ids[r] = table.id(rules.hashRow(grid, rows[r]!), item);
+      }
+      yield;
     }
     result.push(ids);
   }
@@ -208,9 +220,9 @@ function idsOfRows(lists: readonly GridRows[], rules: RowRules): Int32Array[] {
 }
 
 /** Per list, the ids of its rows that hold at least one compared cell. */
-export function filledRowIds(lists: readonly GridRows[], opts: DiffOptions): Array<Set<number>> {
-  const rules = rowRules(opts, [], hashesOf(lists, opts));
-  return (idsOfRows(lists, rules)).map((ids, list) => {
+export function* filledRowIds(lists: readonly GridRows[], opts: DiffOptions): Steps<Array<Set<number>>> {
+  const rules = rowRules(opts, [], yield* hashesOf(lists, opts));
+  return (yield* idsOfRows(lists, rules)).map((ids, list) => {
     const { grid, rows } = lists[list]!;
     const filled = new Set<number>();
     for (let r = 0; r < ids.length; r++) {
@@ -224,16 +236,16 @@ export function filledRowIds(lists: readonly GridRows[], opts: DiffOptions): Arr
 const NO_ROWS = new Int32Array(0);
 
 /** `hiddenColumns` take no part. Null is a sheet that does not exist, so it has no rows. */
-export function comparePackedRows(
+export function* comparePackedRows(
   original: GridRows | null,
   modified: GridRows | null,
   opts: DiffOptions,
   hiddenColumns: readonly number[],
-): RowComparison {
+): Steps<RowComparison> {
   const present = [original, modified].filter((list) => list !== null);
-  const rules = rowRules(opts, hiddenColumns, hashesOf(present, opts));
+  const rules = rowRules(opts, hiddenColumns, yield* hashesOf(present, opts));
   const { nextCell, isSameCell, isSameFormula, isSameValue } = rules;
-  const ids = idsOfRows(present, rules);
+  const ids = yield* idsOfRows(present, rules);
 
   const listOf = (side: WorkbookSide): GridRows => (side === "original" ? original : modified)!;
   const cellsOf = ({ grid, rows }: GridRows, position: number, status: "added" | "removed"): CellDiff[] => {

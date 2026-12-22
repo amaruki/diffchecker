@@ -4,6 +4,7 @@ import { comparedMerges } from "./merges";
 import type { PackedSheet } from "./pack";
 import { comparePackedRows, type RowComparison } from "./packedRows";
 import { remainingRows } from "./setAsideRows";
+import type { Steps } from "./steps";
 import type { AlignedRow, DiffCounts, DiffOptions, WorkbookSide } from "./types";
 
 export interface SheetContentDiff {
@@ -40,6 +41,9 @@ export interface LeftOut {
 
 const NOTHING_LEFT_OUT: LeftOut = { columns: [], originalRows: [], modifiedRows: [] };
 
+/** Rows handled before a pause is possible. */
+const ROWS_PER_STEP = 4096;
+
 /** The rows that take part in matching. */
 function matchedRows(comparison: RowComparison, side: WorkbookSide, opts: DiffOptions): RowIds {
   const ids = side === "original" ? comparison.originalIds : comparison.modifiedIds;
@@ -50,9 +54,10 @@ function matchedRows(comparison: RowComparison, side: WorkbookSide, opts: DiffOp
 }
 
 /** Numbers the key of each row; the rows of both sides share `keys`. */
-function keyIds(comparison: RowComparison, side: WorkbookSide, index: Int32Array, keys: Map<string, number>): RowIds {
+function* keyIds(comparison: RowComparison, side: WorkbookSide, index: Int32Array, keys: Map<string, number>): Steps<RowIds> {
   const id = new Int32Array(index.length);
   for (let i = 0; i < id.length; i++) {
+    if (i % ROWS_PER_STEP === ROWS_PER_STEP - 1) yield;
     const key = comparison.keyOf(side, index[i]!);
     let known = keys.get(key);
     if (known === undefined) keys.set(key, (known = keys.size));
@@ -65,18 +70,19 @@ function keyIds(comparison: RowComparison, side: WorkbookSide, index: Int32Array
  * Diff the contents of two sheets. Pass null for a side that does not exist
  * (added or removed sheet); every row of the other side is then added/removed.
  */
-export function diffSheetContents(
+export function* diffSheetContents(
   original: PackedSheet | null,
   modified: PackedSheet | null,
   opts: DiffOptions,
   leftOut: LeftOut = NOTHING_LEFT_OUT,
-): SheetContentDiff {
+): Steps<SheetContentDiff> {
   const origRows = original && { grid: original.grid, rows: remainingRows(original.grid.rowCount, leftOut.originalRows) };
   const modRows = modified && { grid: modified.grid, rows: remainingRows(modified.grid.rowCount, leftOut.modifiedRows) };
-  const comparison = comparePackedRows(origRows, modRows, opts, leftOut.columns);
+  const comparison = yield* comparePackedRows(origRows, modRows, opts, leftOut.columns);
   const { originalIds, modifiedIds } = comparison;
   const a = matchedRows(comparison, "original", opts);
   const b = matchedRows(comparison, "modified", opts);
+  yield;
   let pairs: RowPair[];
   switch (opts.rowMatching) {
     case "index":
@@ -84,16 +90,18 @@ export function diffSheetContents(
       break;
     case "key": {
       const keys = new Map<string, number>();
-      pairs = alignByKey(keyIds(comparison, "original", a.index, keys), keyIds(comparison, "modified", b.index, keys));
+      pairs = alignByKey(yield* keyIds(comparison, "original", a.index, keys), yield* keyIds(comparison, "modified", b.index, keys));
       break;
     }
     case "aligned":
       pairs = alignBySequence(a, b);
   }
+  yield;
   const counts = emptyCounts();
   const rows: AlignedRow[] = new Array(pairs.length);
 
   for (let k = 0; k < pairs.length; k++) {
+    if (k % ROWS_PER_STEP === ROWS_PER_STEP - 1) yield;
     const { orig: o, mod: m } = pairs[k]!;
     const origIndex = origRows && o !== -1 ? origRows.rows[o]! : -1;
     const modIndex = modRows && m !== -1 ? modRows.rows[m]! : -1;
