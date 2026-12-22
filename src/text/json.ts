@@ -121,7 +121,13 @@ const isObject = (v: JsonValue | undefined): v is { [key: string]: JsonValue } =
 
 function objectKeys(v: { [key: string]: JsonValue }, sortKeys: boolean): string[] {
   const keys = Object.keys(v);
-  return sortKeys ? keys.sort() : keys;
+  return sortKeys && !isAscending(keys) ? keys.sort() : keys;
+}
+
+/** Most documents repeat a few object shapes, often with sorted keys, and this check is cheaper than a sort. */
+function isAscending(keys: string[]): boolean {
+  for (let i = 1; i < keys.length; i++) if (keys[i]! < keys[i - 1]!) return false;
+  return true;
 }
 
 const INDENT = Array.from({ length: 32 }, (_, d) => "  ".repeat(d));
@@ -141,6 +147,13 @@ export function printJson(value: JsonValue | undefined, sortKeys: boolean, maxCh
     }
     lines.push(line);
   };
+  /** Objects of one shape repeat their keys, so each key is quoted once. */
+  const keyPrefixes = new Map<string, string>();
+  const keyPrefix = (key: string): string => {
+    let prefix = keyPrefixes.get(key);
+    if (prefix === undefined) keyPrefixes.set(key, (prefix = `${JSON.stringify(key)}: `));
+    return prefix;
+  };
   const walk = (v: JsonValue, depth: number, prefix: string, suffix: string): void => {
     if (Array.isArray(v)) {
       if (v.length === 0) return void push(`${indent(depth)}${prefix}[]${suffix}`);
@@ -151,7 +164,7 @@ export function printJson(value: JsonValue | undefined, sortKeys: boolean, maxCh
       const keys = objectKeys(v, sortKeys);
       if (keys.length === 0) return void push(`${indent(depth)}${prefix}{}${suffix}`);
       push(`${indent(depth)}${prefix}{`);
-      keys.forEach((k, i) => walk(v[k]!, depth + 1, `${JSON.stringify(k)}: `, i < keys.length - 1 ? "," : ""));
+      keys.forEach((k, i) => walk(v[k]!, depth + 1, keyPrefix(k), i < keys.length - 1 ? "," : ""));
       push(`${indent(depth)}}${suffix}`);
     } else {
       push(`${indent(depth)}${prefix}${JSON.stringify(v)}${suffix}`);
@@ -174,15 +187,16 @@ export function formatPath(segments: readonly Segment[]): string {
  * so resolving many paths costs O(document) in total, not per path.
  */
 export function lineResolver(root: JsonValue | undefined, sortKeys: boolean): (segments: readonly Segment[]) => number {
-  const counts = new WeakMap<object, number>();
-  const layouts = new WeakMap<object, { keyIndex: Map<string, number> | null; start: Int32Array }>();
+  const counts = new Map<object, number>();
+  const layouts = new Map<object, { keyIndex: Map<string, number> | null; start: Int32Array }>();
 
   const lineCount = (v: JsonValue): number => {
     if (typeof v !== "object" || v === null) return 1;
     const memo = counts.get(v);
     if (memo !== undefined) return memo;
-    const children = Array.isArray(v) ? v : objectKeys(v, sortKeys).map((k) => v[k]!);
-    const n = children.length === 0 ? 1 : 2 + children.reduce<number>((sum, c) => sum + lineCount(c), 0);
+    const children = Array.isArray(v) ? v : Object.values(v);
+    let n = children.length === 0 ? 1 : 2;
+    for (const child of children) n += lineCount(child);
     counts.set(v, n);
     return n;
   };
@@ -223,28 +237,33 @@ export function lineResolver(root: JsonValue | undefined, sortKeys: boolean): (s
 
 /**
  * Copy with keys inserted in sorted order, so native JSON.stringify emits them sorted.
- * Null-prototype objects keep a "__proto__" key as data instead of changing the prototype.
+ * A "__proto__" key needs a null-prototype object to stay data. Other objects avoid one, because
+ * V8 stores it as a hash table, which is slower to build and to stringify.
  */
 function withSortedKeys(v: JsonValue): JsonValue {
   if (Array.isArray(v)) return v.map(withSortedKeys);
   if (!isObject(v)) return v;
-  const out: { [key: string]: JsonValue } = Object.create(null);
-  for (const k of Object.keys(v).sort()) out[k] = withSortedKeys(v[k]!);
+  const out: { [key: string]: JsonValue } = Object.hasOwn(v, "__proto__") ? Object.create(null) : {};
+  for (const k of objectKeys(v, true)) out[k] = withSortedKeys(v[k]!);
   return out;
 }
 
-const canonicalCacheSorted = new WeakMap<object, string>();
-const canonicalCacheRaw = new WeakMap<object, string>();
-
-/** Memoized compact JSON with optionally sorted keys; equal values give equal strings. */
+/** Compact JSON with optionally sorted keys; equal values give equal strings. */
 export function canonicalJson(v: JsonValue, sortKeys: boolean): string {
-  if (typeof v !== "object" || v === null) return JSON.stringify(v);
-  const cache = sortKeys ? canonicalCacheSorted : canonicalCacheRaw;
-  const hit = cache.get(v);
-  if (hit !== undefined) return hit;
-  const result = JSON.stringify(sortKeys ? withSortedKeys(v) : v);
-  cache.set(v, result);
-  return result;
+  return JSON.stringify(sortKeys ? withSortedKeys(v) : v);
+}
+
+type Canonical = (v: JsonValue) => string;
+
+/** `canonicalJson` that keeps the result of each object for one comparison. A WeakMap would slow every garbage collection. */
+function memoizedCanonical(sortKeys: boolean): Canonical {
+  const cache = new Map<object, string>();
+  return (v) => {
+    if (typeof v !== "object" || v === null) return JSON.stringify(v);
+    let result = cache.get(v);
+    if (result === undefined) cache.set(v, (result = canonicalJson(v, sortKeys)));
+    return result;
+  };
 }
 
 /**
@@ -301,6 +320,7 @@ function kindOf(v: JsonValue): string {
 
 interface DiffContext {
   sortKeys: boolean;
+  canonical: Canonical;
   changes: JsonChange[];
   total: number;
   lineA: (segments: readonly Segment[]) => number;
@@ -363,20 +383,20 @@ const MIN_SIMILARITY = 0.5;
  * Objects: equal values under the same key. Arrays: equal elements at the same index.
  * Two different primitives of the same kind score the threshold, so they still pair as "changed".
  */
-function similarity(a: JsonValue, b: JsonValue, sortKeys: boolean): number {
+function similarity(a: JsonValue, b: JsonValue, canonical: Canonical): number {
   if (isObject(a) && isObject(b)) {
     const keysA = Object.keys(a);
     const size = new Set([...keysA, ...Object.keys(b)]).size;
     if (size === 0) return 1;
     let equal = 0;
-    for (const k of keysA) if (Object.hasOwn(b, k) && canonicalJson(a[k]!, sortKeys) === canonicalJson(b[k]!, sortKeys)) equal++;
+    for (const k of keysA) if (Object.hasOwn(b, k) && canonical(a[k]!) === canonical(b[k]!)) equal++;
     return equal / size;
   }
   if (Array.isArray(a) && Array.isArray(b)) {
     const size = Math.max(a.length, b.length);
     if (size === 0) return 1;
     let equal = 0;
-    for (let i = 0; i < Math.min(a.length, b.length); i++) if (canonicalJson(a[i]!, sortKeys) === canonicalJson(b[i]!, sortKeys)) equal++;
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (canonical(a[i]!) === canonical(b[i]!)) equal++;
     return equal / size;
   }
   return kindOf(a) === kindOf(b) ? MIN_SIMILARITY : 0;
@@ -386,17 +406,17 @@ function similarity(a: JsonValue, b: JsonValue, sortKeys: boolean): number {
  * Arrays align like lines (hash anchors), so one inserted element is one change, not a cascade.
  * Between anchors, elements pair by content similarity (see realignGaps).
  */
-function alignArray(a: JsonValue[], b: JsonValue[], sortKeys: boolean): { pairs: RowPair[]; exact: (p: RowPair) => boolean } {
+function alignArray(a: JsonValue[], b: JsonValue[], canonical: Canonical): { pairs: RowPair[]; exact: (p: RowPair) => boolean } {
   const refs = (arr: JsonValue[]): RowRef[] =>
     arr.map((v, index) => {
-      const sig = canonicalJson(v, sortKeys);
+      const sig = canonical(v);
       return { index, sig, hash: cyrb53(sig) };
     });
   const ra = refs(a);
   const rb = refs(b);
   const exact = (p: RowPair) => p.orig !== -1 && p.mod !== -1 && ra[p.orig]!.sig === rb[p.mod]!.sig;
   const pairs = realignGaps(alignBySequence(ra, rb), exact, {
-    similarity: (i, j) => similarity(a[i]!, b[j]!, sortKeys),
+    similarity: (i, j) => similarity(a[i]!, b[j]!, canonical),
     minSimilarity: MIN_SIMILARITY,
     cellLimit: 4096,
   });
@@ -404,7 +424,7 @@ function alignArray(a: JsonValue[], b: JsonValue[], sortKeys: boolean): { pairs:
 }
 
 function diffArrays(a: JsonValue[], b: JsonValue[], sa: Segment[], sb: Segment[], ctx: DiffContext): void {
-  const { pairs, exact } = alignArray(a, b, ctx.sortKeys);
+  const { pairs, exact } = alignArray(a, b, ctx.canonical);
   for (const p of pairs) {
     const { orig, mod } = p;
     if (orig !== -1 && mod !== -1) {
@@ -433,6 +453,7 @@ export function diffJson(
 ): { changes: JsonChange[]; total: number } {
   const ctx: DiffContext = {
     sortKeys: opts.sortKeys,
+    canonical: memoizedCanonical(opts.sortKeys),
     changes: [],
     total: 0,
     lineA: lineResolver(a, opts.sortKeys),
