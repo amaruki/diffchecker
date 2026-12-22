@@ -40,7 +40,8 @@ function zip(parts: Record<string, string>, declared?: number): ArrayBuffer {
   end.setUint16(10, Object.keys(parts).length, true);
   end.setUint32(12, directory.reduce((n, d) => n + d.length, 0), true);
   end.setUint32(16, offset, true);
-  return Uint8Array.from([...chunks, ...directory, new Uint8Array(end.buffer)].flatMap((c) => [...c])).buffer;
+  // Copied, because the bytes of a small Buffer sit in a larger shared one.
+  return new Uint8Array(Buffer.concat([...chunks, ...directory, new Uint8Array(end.buffer)])).buffer;
 }
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
