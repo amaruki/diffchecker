@@ -1,8 +1,10 @@
 import { alignBySequence, realignGaps, type RowIds, type RowPair } from "../core/align";
 import { ascending } from "../core/ascending";
 import { Interner } from "../core/intern";
+import { exactNumberText, isExactNumber, markInexactNumbers } from "./exactNumber";
 import type { JsonChange } from "./types";
 
+/** A string can also be a number that a double cannot hold; see exactNumber.ts. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 /** Max structural changes returned; the total is still counted. */
@@ -89,8 +91,14 @@ function lineColumn(text: string, offset: number): { line: number; column: numbe
   return { line, column: offset - lastBreak };
 }
 
-/** JSON.parse with an error message that names the line and column when the engine reports a position. */
+/** JSON.parse that keeps every digit, with an error message that names the line and column when the engine reports a position. */
 export function parseJson(text: string): JsonValue {
+  const marked = markInexactNumbers(text);
+  try {
+    if (marked !== text) return JSON.parse(marked) as JsonValue;
+  } catch {
+    // The parse of the original text below fails too, and reports positions in that text.
+  }
   try {
     return JSON.parse(text) as JsonValue;
   } catch (err) {
@@ -131,6 +139,8 @@ function isAscending(keys: string[]): boolean {
   return true;
 }
 
+const scalarText = (v: JsonValue): string => (typeof v === "string" && isExactNumber(v) ? exactNumberText(v) : JSON.stringify(v));
+
 const INDENT = Array.from({ length: 32 }, (_, d) => "  ".repeat(d));
 const indent = (depth: number) => INDENT[depth] ?? "  ".repeat(depth);
 
@@ -168,7 +178,7 @@ export function printJson(value: JsonValue | undefined, sortKeys: boolean, maxCh
       keys.forEach((k, i) => walk(v[k]!, depth + 1, keyPrefix(k), i < keys.length - 1 ? "," : ""));
       push(`${indent(depth)}}${suffix}`);
     } else {
-      push(`${indent(depth)}${prefix}${JSON.stringify(v)}${suffix}`);
+      push(`${indent(depth)}${prefix}${scalarText(v)}${suffix}`);
     }
   };
   if (value !== undefined) walk(value, 0, "", "");
@@ -306,7 +316,7 @@ function preview(v: JsonValue, sortKeys: boolean): string {
       }
       emit("}");
     } else {
-      emit(JSON.stringify(node));
+      emit(scalarText(node));
     }
   };
   walk(v);
@@ -316,7 +326,7 @@ function preview(v: JsonValue, sortKeys: boolean): string {
 function kindOf(v: JsonValue): string {
   if (v === null) return "null";
   if (Array.isArray(v)) return "array";
-  return typeof v;
+  return typeof v === "string" && isExactNumber(v) ? "number" : typeof v;
 }
 
 interface DiffContext {
