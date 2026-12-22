@@ -7,7 +7,7 @@ This document details the internal design, worker communication model, state mac
 ```text
 src/core/      Pure spreadsheet logic, no DOM: parse, format (number formats), normalize, hash, idTable, intern, align, valueHash, packedRows, steps, nextTask, merges, diffSheet, diffWorkbook, pack, workbookReport, hiddenColumns, setAsideRows, searchGrid, filterRows
 src/core/xlsx/ Streaming .xlsx reader: limits, zip, xml, styles, sharedStrings, sharedText, sharedFormula, sheet, rowReader, sheetBlocks
-src/text/      Pure text & JSON logic: lines, lineIds, inline (word diff), json, exactNumber, diffText, pack, decode, view
+src/text/      Pure text & JSON logic: lines, lineIds, inline (word diff), json, jsonLines, exactNumber, diffText, pack, decode, view
 src/worker/    Web Workers (diff.worker.ts, parse.worker.ts, block.worker.ts, text.worker.ts); typed protocols; main-thread clients
 src/state/     Explicit state machines (machine.ts, textMachine.ts) and browser persistence (IndexedDB / localStorage / gzip report encoding)
 src/ui/        Spreadsheet UI components, plus navigation.ts, scrollSync.ts and rowScroll.ts shared by both modes
@@ -36,6 +36,7 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 - **Comparisons pause.** A comparison is a generator (`Steps` in `src/core/steps.ts`) that yields between steps of a few thousand rows. The diff worker takes messages about every 30 ms between these steps. It stops a comparison there when newer options or files make it useless, and it runs a search or filter there. A few steps on a sheet of 500,000 rows take longer, up to about 0.3 s. The text worker keeps nothing between requests, so `TextWorkerClient` replaces it when a new request arrives during a comparison.
 - **Shared formulas have one store.** `SharedFormulas` (`src/core/xlsx/sharedFormula.ts`) serves both row readers. It finds the references of a formula once and not once per cell.
 - **Tall results scroll by scale.** Firefox limits an element to about 17.9 million pixels and Chrome to about 33.5 million. Above 16 million pixels, `src/ui/rowScroll.ts` keeps the element at that height, and its scroll position stands for a larger offset. Code that reads or sets `scrollTop` of a comparison pane must go through this module.
+- **One pairing for both JSON views.** `alignJsonLines` (`src/text/jsonLines.ts`) pairs the printed lines by the structure of the documents. It uses the `ArrayPairing` of the change list, so a changed element shows next to the counterpart that the list names. The lines keep the order of both documents. When key order counts, a key that moved shows as one removed and one added entry.
 - **JSON numbers keep their digits.** `src/text/exactNumber.ts` replaces each number that a double cannot hold with a marked string before `JSON.parse`. Equal numbers get equal strings, so only the code that prints a value or names its type handles the mark.
 - **One sheet parses on several cores.** `readBlocks` (`src/core/xlsx/sheetBlocks.ts`) inflates a sheet and cuts it before a `<row` into blocks of 4 MB. `src/worker/blockPool.ts` gives the blocks to up to six workers, at most half of the cores per file, when the sheet has 12 MB of XML or more. Smaller sheets use the same code in the parsing thread. The blocks are joined in order, and shared formulas from earlier blocks are filled in at the join.
 - **Irregular sheets are read twice.** Block parsing accepts only what it can read exactly: numbered rows in order, no prefix on element names, complete XML. Any failure, including a stopped worker, makes `parseSheet` (`src/core/parse.ts`) read the sheet again as a whole. That second read gives the result or the message for the user, so block parsing needs no messages of its own.
@@ -152,8 +153,7 @@ The JSON row predates the exact numbers. Their scan adds about 0.3 s for 15 MB o
 
 ## Technical Debt
 
-- **Two alignments.** The line view and the structural change list of a JSON comparison align separately, so a reordered array can show different pairings in the two views. *Clears it:* derive the printed-line alignment from the structural alignment. This changes which lines show side by side.
-- **No incremental text comparison.** Each edit sends both full texts to the worker, which parses and prints both again. *Clears it:* keep the parsed and printed form of the side that did not change.
+No known item. When a change adds debt, name it here and say what clears it.
 
 ## Known Limits
 
@@ -171,6 +171,7 @@ The JSON row predates the exact numbers. Their scan adds about 0.3 s for 15 MB o
 ### Text & JSON Mode
 
 - **Other structured formats.** XML, YAML, CSV, and other formats are compared as plain text; only JSON has a structural diff. *Future:* add parsers per format producing the same `JsonValue` tree.
+- **Each edit compares both texts again.** At 1,000,000 characters of JSON, the largest text that can be edited, this takes 0.5–0.6 s. Reusing the parsed and printed form of the unchanged side would save less than 0.1 s of it.
 - **Gap pairing limits.** Gaps with more than 10,000 line pairs (4,096 for array elements) pair by position.
 - **Long lines & large edits.** Lines are compared in full but rendered up to 4,000 characters; inputs over 1,000,000 characters are compared but not editable.
 - **An editor has no gap rows.** A textarea cannot hold the empty rows that keep the panes aligned, so only the cursor line (or the middle line) is at the same height in both panes while editing. *Future:* a text editor component with inserted blocks, at the cost of a dependency.

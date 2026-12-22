@@ -125,10 +125,11 @@ export function childPath(path: string, key: string | number): string {
   return IDENT_RE.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
 }
 
-const isObject = (v: JsonValue | undefined): v is { [key: string]: JsonValue } =>
+export const isObject = (v: JsonValue | undefined): v is { [key: string]: JsonValue } =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-function objectKeys(v: { [key: string]: JsonValue }, sortKeys: boolean): string[] {
+/** In the order in which printJson prints them. */
+export function objectKeys(v: { [key: string]: JsonValue }, sortKeys: boolean): string[] {
   const keys = Object.keys(v);
   return sortKeys && !isAscending(keys) ? keys.sort() : keys;
 }
@@ -192,15 +193,9 @@ export function formatPath(segments: readonly Segment[]): string {
   return segments.reduce<string>((path, seg) => childPath(path, seg), "$");
 }
 
-/**
- * Line index (in printJson's output) where the value at a path starts, or -1.
- * Subtree line counts and child offsets are computed once per container and memoized,
- * so resolving many paths costs O(document) in total, not per path.
- */
-export function lineResolver(root: JsonValue | undefined, sortKeys: boolean): (segments: readonly Segment[]) => number {
+/** Number of lines that printJson prints for a value. Each container is counted once. */
+export function lineCounter(): (v: JsonValue) => number {
   const counts = new Map<object, number>();
-  const layouts = new Map<object, { keyIndex: Map<string, number> | null; start: Int32Array }>();
-
   const lineCount = (v: JsonValue): number => {
     if (typeof v !== "object" || v === null) return 1;
     const memo = counts.get(v);
@@ -211,6 +206,17 @@ export function lineResolver(root: JsonValue | undefined, sortKeys: boolean): (s
     counts.set(v, n);
     return n;
   };
+  return lineCount;
+}
+
+/**
+ * Line index (in printJson's output) where the value at a path starts, or -1.
+ * Subtree line counts and child offsets are computed once per container and memoized,
+ * so resolving many paths costs O(document) in total, not per path.
+ */
+export function lineResolver(root: JsonValue | undefined, sortKeys: boolean): (segments: readonly Segment[]) => number {
+  const lineCount = lineCounter();
+  const layouts = new Map<object, { keyIndex: Map<string, number> | null; start: Int32Array }>();
 
   /** Offset of each child's first line from the container's opening line. */
   const layout = (v: JsonValue[] | { [key: string]: JsonValue }) => {
@@ -331,7 +337,7 @@ function kindOf(v: JsonValue): string {
 
 interface DiffContext {
   sortKeys: boolean;
-  canonical: Canonical;
+  pairArrays: ArrayPairing;
   changes: JsonChange[];
   total: number;
   lineA: (segments: readonly Segment[]) => number;
@@ -413,11 +419,31 @@ function similarity(a: JsonValue, b: JsonValue, canonical: Canonical): number {
   return kindOf(a) === kindOf(b) ? MIN_SIMILARITY : 0;
 }
 
+interface PairedElements {
+  pairs: RowPair[];
+  exact: (p: RowPair) => boolean;
+}
+
+export type ArrayPairing = (a: JsonValue[], b: JsonValue[]) => PairedElements;
+
+/** The pairing of array elements for one comparison. An array has one counterpart at most, so one result per array is enough. */
+export function arrayPairing(sortKeys: boolean): ArrayPairing {
+  const canonical = memoizedCanonical(sortKeys);
+  const cache = new Map<JsonValue[], { b: JsonValue[]; paired: PairedElements }>();
+  return (a, b) => {
+    const known = cache.get(a);
+    if (known?.b === b) return known.paired;
+    const paired = alignArray(a, b, canonical);
+    cache.set(a, { b, paired });
+    return paired;
+  };
+}
+
 /**
  * Arrays align like lines (hash anchors), so one inserted element is one change, not a cascade.
  * Between anchors, elements pair by content similarity (see realignGaps).
  */
-function alignArray(a: JsonValue[], b: JsonValue[], canonical: Canonical): { pairs: RowPair[]; exact: (p: RowPair) => boolean } {
+function alignArray(a: JsonValue[], b: JsonValue[], canonical: Canonical): PairedElements {
   const texts = new Interner();
   const elements = (arr: JsonValue[]): RowIds => ({
     index: ascending(arr.length),
@@ -435,7 +461,7 @@ function alignArray(a: JsonValue[], b: JsonValue[], canonical: Canonical): { pai
 }
 
 function diffArrays(a: JsonValue[], b: JsonValue[], sa: Segment[], sb: Segment[], ctx: DiffContext): void {
-  const { pairs, exact } = alignArray(a, b, ctx.canonical);
+  const { pairs, exact } = ctx.pairArrays(a, b);
   for (const p of pairs) {
     const { orig, mod } = p;
     if (orig !== -1 && mod !== -1) {
@@ -460,11 +486,11 @@ function diffArrays(a: JsonValue[], b: JsonValue[], sa: Segment[], sb: Segment[]
 export function diffJson(
   a: JsonValue | undefined,
   b: JsonValue | undefined,
-  opts: { sortKeys: boolean },
+  opts: { sortKeys: boolean; pairArrays: ArrayPairing },
 ): { changes: JsonChange[]; total: number } {
   const ctx: DiffContext = {
     sortKeys: opts.sortKeys,
-    canonical: memoizedCanonical(opts.sortKeys),
+    pairArrays: opts.pairArrays,
     changes: [],
     total: 0,
     lineA: lineResolver(a, opts.sortKeys),

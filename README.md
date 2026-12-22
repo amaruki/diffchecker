@@ -132,7 +132,7 @@ Click **Try sample workbooks** in Spreadsheet mode or **JSON sample** / **Text s
 | Merged cells | Merge ranges are compared per sheet and counted as differences; covered cells appear dotted in the grid. |
 | Sheet order | Reported in summaries, not treated as a difference. |
 | Empty cells | When **Ignore empty cells** is enabled, empty-string cells count as absent and blank rows are skipped before alignment. |
-| Text & JSON alignment | Hash anchors (patience diff) align unchanged lines/elements; gaps pair by Dice word similarity (`≥ 0.5`) or equal array entries (`≥ 50%`). |
+| Text & JSON alignment | Hash anchors (patience diff) align unchanged lines/elements; gaps pair by Dice word similarity (`≥ 0.5`) or equal array entries (`≥ 50%`). JSON lines follow the pairing of keys and elements. |
 
 ---
 

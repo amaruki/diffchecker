@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Column names and widths:** The text of the first row shows beside the column letters, so it stays in view deep in a sheet. Columns fit their content, from 72 to 320 px wide.
 - **Cells:** Numbers and dates align to the right, and text uses IBM Plex Sans, which draws `I`, `l`, and `1` differently. When a changed cell is too narrow, the old value is cut before the new one.
 - **Speed:** Large workbooks load and compare several times faster. A large sheet is read on several processor cores, and two workbooks of up to 64 MB each are read at the same time. Scrolling the grid does less work, and large text and JSON comparisons finish sooner.
+- **JSON lines:** The line view pairs array elements and keys as the change list does, so a changed value shows on one row beside its old value. A renamed key shows as one removed and one added line.
 - **Changing options:** A new option, file or edit stops the comparison in progress, so its result appears sooner. Search and filter work during a spreadsheet comparison.
 - **Large workbooks:** `.xlsx` files now stream into a compact grid instead of an object per cell. The limits rise from 350 MB to 2 GB of expanded data and from 2,000,000 to 15,000,000 cells per workbook. This needs a browser with `DecompressionStream("deflate-raw")`: Chrome 103, Firefox 113, Safari 16.4, or later.
 
