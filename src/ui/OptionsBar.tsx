@@ -9,9 +9,11 @@ import { ComparisonCheckbox, ComparisonToolbar } from "./ComparisonToolbar";
 interface OptionsBarProps {
   options: DiffOptions;
   onChange: (next: DiffOptions) => void;
-  showFilter: boolean;
+  intake?: boolean;
   onlyDiffs: boolean;
   onOnlyDiffsChange: (value: boolean) => void;
+  changedColumnsOnly: boolean;
+  onChangedColumnsOnlyChange: (value: boolean) => void;
   actions: ReactNode;
   subrow?: ReactNode;
 }
@@ -22,7 +24,7 @@ const MATCHING_LABELS: Record<RowMatching, string> = {
   key: "Use a key column",
 };
 
-export function OptionsBar({ options, onChange, showFilter, onlyDiffs, onOnlyDiffsChange, actions, subrow }: OptionsBarProps) {
+export function OptionsBar({ options, onChange, intake, onlyDiffs, onOnlyDiffsChange, changedColumnsOnly, onChangedColumnsOnlyChange, actions, subrow }: OptionsBarProps) {
   const [keyText, setKeyText] = useState(columnName(options.keyColumn));
   useEffect(() => setKeyText(columnName(options.keyColumn)), [options.keyColumn, options.rowMatching]);
   const keyValid = parseColumnName(keyText) !== null;
@@ -36,14 +38,20 @@ export function OptionsBar({ options, onChange, showFilter, onlyDiffs, onOnlyDif
 
   return (
     <ComparisonToolbar
+      intake={intake}
       customized={customized}
       actions={actions}
       subrow={subrow}
       filter={
-        showFilter && (
-          <ComparisonCheckbox checked={onlyDiffs} onChange={onOnlyDiffsChange}>
-            Only changed rows
-          </ComparisonCheckbox>
+        !intake && (
+          <>
+            <ComparisonCheckbox checked={onlyDiffs} onChange={onOnlyDiffsChange}>
+              Only changed rows
+            </ComparisonCheckbox>
+            <ComparisonCheckbox checked={changedColumnsOnly} onChange={onChangedColumnsOnlyChange}>
+              Only changed columns
+            </ComparisonCheckbox>
+          </>
         )
       }
     >

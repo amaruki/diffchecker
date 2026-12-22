@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Columns3Icon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,10 +24,10 @@ export function ColumnPicker(props: ColumnPickerProps) {
   const { hidden, onChange } = props;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="outline" size="sm" />}>
-        <Columns3Icon aria-hidden />
+      <PopoverTrigger render={<Button variant="ghost" size="sm" />}>
         Columns
         {hidden.length > 0 && <Badge tone="accent">{hidden.length.toLocaleString()} hidden</Badge>}
+        <ChevronDownIcon className="text-muted-foreground" aria-hidden />
       </PopoverTrigger>
       <PopoverContent className="w-80">
         <ColumnList

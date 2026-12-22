@@ -1,7 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { ArrowLeftIcon, HistoryIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CellCode, type CellView } from "../core/pack";
 import type { DiffCounts, RowStatus } from "../core/types";
@@ -9,7 +8,7 @@ import type { ReportChange, ReportSheetSummary, WorkbookReport } from "../core/w
 import { CODE_LABEL, TYPE_LABEL } from "./CellDetail";
 import { cellAddress, columnName } from "./columns";
 import { MatchedState } from "./MatchedState";
-import { infoBanner, panel, warningBanner } from "./styles";
+import { infoBanner, page, warningBanner } from "./styles";
 import { plural } from "./summary";
 
 const PAGE_SIZE = 50;
@@ -102,28 +101,28 @@ function SavedSettings({ options }: { options: WorkbookReport["options"] }) {
 }
 
 function ChangeValue({ row, column, cell }: { row: number; column?: number; cell?: CellView | null }) {
-  if (row < 0) return <span className="text-muted-foreground italic">Row absent</span>;
-  if (column === undefined) return <span className="font-mono text-muted-foreground">Row {(row + 1).toLocaleString()}</span>;
+  if (row < 0) return <span className="text-muted-foreground">Row absent</span>;
+  if (column === undefined) return <span className="text-muted-foreground">Row {(row + 1).toLocaleString()}</span>;
   return (
     <div className="min-w-0 space-y-1 wrap-anywhere">
-      <p className="font-mono text-[11px] font-medium text-muted-foreground">{cellAddress(row, column)}</p>
+      <p className="text-xs text-muted-foreground">{cellAddress(row, column)}</p>
       {cell ? (
         <>
-          <p className="font-mono text-foreground whitespace-pre-wrap">
-            {cell.text || <em className="font-sans text-muted-foreground">(empty text)</em>}
+          <p className="text-foreground whitespace-pre-wrap">
+            {cell.text || <span className="text-muted-foreground">(empty text)</span>}
           </p>
           <p className="text-[11px] text-muted-foreground">
             {TYPE_LABEL[cell.type]}
             {cell.raw !== cell.text && ` · raw ${cell.raw}`}
           </p>
           {cell.formula !== null && (
-            <code className="inline-block rounded-[4px] bg-signal-subtle px-1.5 py-0.5 font-mono text-[11px] text-accent-foreground">
+            <code className="font-mono text-xs text-accent-foreground">
               ={cell.formula}
             </code>
           )}
         </>
       ) : (
-        <p className="text-muted-foreground italic">Empty cell</p>
+        <p className="text-muted-foreground">Empty cell</p>
       )}
     </div>
   );
@@ -151,10 +150,10 @@ function ChangeList({ changes }: { changes: ReportChange[] }) {
 
   return (
     <>
-      <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full table-fixed text-left text-xs">
-          <thead className="border-b border-border bg-surface-subtle">
-            <tr className="[&_th]:px-3 [&_th]:py-2 [&_th]:font-medium [&_th]:text-muted-foreground">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[36rem] table-fixed text-left text-[13px]">
+          <thead className="border-b border-border-strong">
+            <tr className="[&_th]:py-2 [&_th]:pr-6 [&_th]:font-medium [&_th]:text-muted-foreground">
               <th scope="col" className="w-44">
                 Change
               </th>
@@ -166,7 +165,7 @@ function ChangeList({ changes }: { changes: ReportChange[] }) {
             {changes.slice(start, end).map((change, index) => {
               const cellChange = hasColumn(change);
               return (
-                <tr key={start + index} className="align-top hover:bg-surface-subtle/40 [&_td]:px-3 [&_td]:py-2.5">
+                <tr key={start + index} className="align-top [&_td]:py-2.5 [&_td]:pr-6">
                   <td className="space-y-1 wrap-anywhere">
                     <Badge tone={changeTone(change)}>
                       {cellChange ? CODE_LABEL[change.code] : ROW_LABEL[change.status]}
@@ -197,7 +196,7 @@ function ChangeList({ changes }: { changes: ReportChange[] }) {
       </div>
       {changes.length > PAGE_SIZE && (
         <nav aria-label="Saved change pages" className="flex flex-wrap items-center gap-2">
-          <span className="mr-auto font-mono text-xs text-muted-foreground tabular-nums" role="status">
+          <span className="mr-auto text-xs text-muted-foreground tabular-nums" role="status">
             {(start + 1).toLocaleString()}–{end.toLocaleString()} of {changes.length.toLocaleString()}
           </span>
           <Button ref={prevRef} variant="outline" size="xs" disabled={page === 0} onClick={goPrev}>
@@ -235,52 +234,42 @@ export function SavedWorkbookResult({
 
   return (
     <section
-      className="workbench-scroll flex min-w-0 flex-col gap-3 min-[901px]:min-h-0 min-[901px]:overflow-auto"
+      className="workbench-scroll min-w-0 min-[901px]:min-h-0 min-[901px]:flex-1 min-[901px]:overflow-auto"
       aria-label="Saved workbook result"
     >
-      <div className={`${panel} space-y-3.5 p-4`}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Saved workbook report</p>
-            <h1
-              ref={heading}
-              tabIndex={-1}
-              className={`mt-0.5 text-lg font-semibold tracking-tight focus:outline-none ${report.identical ? "text-add" : "text-foreground"}`}
-            >
-              {report.identical ? "No differences found" : "Differences found"}
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {onOpenHistory && (
-              <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={onOpenHistory}>
-                <HistoryIcon aria-hidden /> Saved
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={onBack}>
-              <ArrowLeftIcon aria-hidden /> Back
-            </Button>
-          </div>
+      <div className={page}>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className={`text-xl font-semibold focus:outline-none ${report.identical ? "text-add" : "text-foreground"}`}
+          >
+            {report.identical ? "No differences found" : "Differences found"}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground wrap-anywhere">
+            Saved workbook report of <span className="text-foreground">{report.originalName}</span> (Original) and{" "}
+            <span className="text-foreground">{report.modifiedName}</span> (Modified)
+          </p>
+          {total && <p className="mt-1 text-sm text-muted-foreground tabular-nums">{total}</p>}
         </div>
-        <dl className="grid grid-cols-1 gap-x-5 gap-y-2 rounded-md border border-border/70 bg-surface-subtle/50 p-3 text-xs sm:grid-cols-2">
-          <div className="min-w-0">
-            <dt className="text-muted-foreground">Original</dt>
-            <dd className="mt-0.5 font-mono font-medium text-foreground wrap-anywhere">{report.originalName}</dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-muted-foreground">Modified</dt>
-            <dd className="mt-0.5 font-mono font-medium text-foreground wrap-anywhere">{report.modifiedName}</dd>
-          </div>
-        </dl>
-        {total && <p className="text-xs text-muted-foreground tabular-nums">{total}</p>}
-        <div className="border-t border-border pt-3">
-          <SavedSettings options={report.options} />
+        <div className="flex flex-wrap items-center gap-1">
+          {onOpenHistory && (
+            <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={onOpenHistory}>
+              Saved
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={onBack}>
+            Back
+          </Button>
         </div>
       </div>
+      <SavedSettings options={report.options} />
 
       {report.identical ? (
         <MatchedState summary={report} showVerdict={false} />
       ) : (
-        <div className={`${panel} flex flex-col gap-3 p-4`}>
+        <div className="flex min-w-0 flex-col gap-3 border-t border-border pt-4">
           {report.sheetOrderChanged && <p className={infoBanner}>The matching sheets appear in a different order.</p>}
           {sheet && (
             <>
@@ -302,7 +291,7 @@ export function SavedWorkbookResult({
                     ))}
                   </NativeSelect>
                 </div>
-                <p className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums">
+                <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                   {sheet.status !== "matched" && (
                     <Badge tone={sheet.status === "added" ? "add" : sheet.status === "removed" ? "rem" : "chg"}>{sheet.status}</Badge>
                   )}
@@ -335,6 +324,7 @@ export function SavedWorkbookResult({
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }

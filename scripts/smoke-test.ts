@@ -4,7 +4,7 @@
  *  - Strict production CSP in dist/index.html (no inline scripts) and HTTP CSP on worker scripts
  *  - Zero console errors, zero uncaught exceptions, zero CSP violations
  *  - Theme switcher, Spreadsheet sample diff, Grid keyboard navigation, Settings toggle,
- *    search, hidden columns, rows set aside, filter, full view,
+ *    search, changed columns, hidden columns, rows set aside, filter, full view,
  *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, Text/JSON sample diff, and the text editor
  */
 import { spawn, type Subprocess } from "bun";
@@ -211,7 +211,30 @@ try {
     `[...document.querySelectorAll('button')].find(b => /Try sample workbooks/i.test(b.textContent || ''))`,
     "Try sample workbooks button",
   );
-  await cdp.waitFor(`document.body.innerText.includes('3 differences in sheet')`, "spreadsheet diff results");
+  const jump = `document.querySelector('input[aria-label="Go to difference"]')`;
+  await cdp.waitFor(`${jump}?.max === '3' && ${jump}.value === '1' && document.querySelector('[data-cell-selected="true"][data-k="1"][data-c="1"]')`, "first difference at B2");
+  await cdp.eval(`(() => { const field = ${jump}; field.value = '3'; field.form.requestSubmit(); })()`);
+  const lastChange = `document.querySelector('[data-cell-selected="true"][data-k="5"][data-c="3"]')`;
+  await cdp.waitFor(lastChange, "jump to third difference at D6");
+  const rowsOnly = `[...document.querySelectorAll('label')].find(l => l.textContent?.trim() === 'Only changed rows')`;
+  await cdp.clickRequired(rowsOnly, "show changed rows");
+  await cdp.waitFor(`!document.querySelector('[data-k="0"]') && ${lastChange}`, "retain D6 in changed rows");
+  await cdp.clickRequired(rowsOnly, "restore all rows");
+  await cdp.waitFor(`document.querySelector('[data-k="0"]') && ${lastChange}`, "retain D6 in all rows");
+
+  // Both selected values must fit above the sheet tabs on a phone.
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await cdp.waitFor(`(() => {
+    const cells = [...document.querySelectorAll('[data-cell-selected="true"]')];
+    const tabs = document.querySelector('nav[aria-label="Sheets"]').getBoundingClientRect();
+    return innerWidth === 360 && cells.length === 2 && cells.every(cell => {
+      const rect = cell.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top > 0 && rect.bottom <= Math.min(tabs.top, innerHeight);
+    });
+  })()`, "both selected cells visible on mobile");
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
 
   // 3. Verify Settings toggle opens & keeps active sheet tab intact on option change
   await cdp.clickRequired(
@@ -233,7 +256,7 @@ try {
     "active Customers tab persists across option change",
   );
 
-  // A finished comparison clears the selection, so select only after it.
+  // Wait for the updated row alignment before navigating.
   const comparisonDone = `!document.querySelector('[data-stale="true"]')`;
   await cdp.waitFor(comparisonDone, "formula comparison to finish");
 
@@ -253,7 +276,7 @@ try {
   );
   assert(afterArrowCell !== initialCell, `ArrowRight should move cell selection (stayed on ${initialCell})`);
 
-  // 5. Search, hide a column, set a row aside, filter, and use the full view
+  // 5. Search, show only changed columns, hide a column, set a row aside, filter, and use the full view
   await cdp.eval(`(() => {
     const input = document.querySelector('input[aria-label="Search this sheet"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'a');
@@ -263,8 +286,14 @@ try {
   await cdp.clickRequired(`document.querySelector('button[aria-label="Next match"]')`, "Next match button");
   await cdp.waitFor(`document.querySelector('[data-cell-selected="true"][data-match="true"]')`, "selected search match");
 
-  const headers = `[...document.querySelectorAll('[data-column]')].map(h => h.textContent).join()`;
+  const headers = `[...document.querySelectorAll('[data-column]')].map(h => h.firstElementChild.textContent).join()`;
   assert((await cdp.eval<string>(headers)).includes("B"), "Column B should show before it is hidden");
+  const allHeaders = await cdp.eval<string>(headers);
+  const changedColumns = `[...document.querySelectorAll('label')].find(l => l.textContent?.trim() === 'Only changed columns')`;
+  await cdp.clickRequired(changedColumns, "Only changed columns checkbox");
+  await cdp.waitFor(`${headers}.length < ${allHeaders.length} && ${headers}.startsWith('A')`, "column A and the changed columns only");
+  await cdp.clickRequired(changedColumns, "Only changed columns checkbox");
+  await cdp.waitFor(`${headers} === ${JSON.stringify(allHeaders)}`, "all columns again");
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Columns')`, "Columns button");
   await cdp.waitFor(`document.querySelector('[data-slot="popover-content"] button[aria-label="Only column A"]')`, "column list");
   await cdp.clickRequired(`document.querySelector('button[aria-label="Only column A"]')`, "Only column A button");
@@ -272,6 +301,11 @@ try {
   await cdp.waitFor(`${headers} === 'A,A'`, "only column A in both panes");
   await cdp.waitFor(comparisonDone, "comparison without the hidden columns to finish");
 
+  // The first difference can be far below the header. Navigate to row 1 before editing it.
+  const goToStart = () => cdp!.eval(`document.querySelector('[aria-describedby="cell-navigation"]').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Home', ctrlKey: true, bubbles: true, cancelable: true })
+  )`);
+  await goToStart();
   const firstRowNumber = `document.querySelector('[data-row-header]')`;
   const buttonNamed = (name: string) => `[...document.querySelectorAll('button')].find(b => b.textContent?.trim() === '${name}')`;
   await cdp.waitFor(`${firstRowNumber}?.textContent === '1'`, "row 1 of the original sheet");
@@ -281,6 +315,8 @@ try {
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => /1 set aside/.test(b.textContent || ''))`, "Rows button");
   await cdp.clickRequired(buttonNamed("Select all"), "Select all rows button");
   await cdp.clickRequired(buttonNamed("Put back 1 row"), "Put back button");
+  await cdp.waitFor(`!document.body.innerText.includes('1 set aside') && ${comparisonDone}`, "row restored");
+  await goToStart();
   await cdp.waitFor(`${firstRowNumber}?.textContent === '1' && !document.body.innerText.includes('1 set aside')`, "row 1 back in the grid");
 
   await cdp.clickRequired(buttonNamed("Filter"), "Filter button");
@@ -383,7 +419,7 @@ try {
   await cdp.waitFor(`${editor}?.value.startsWith('x')`, "edited text survives cancelled reset");
 
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
-  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Rows set aside, Filter, Full view, Save/Report/Delete, Text/JSON, and Text editor verified with 0 errors.");
+  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Changed columns, Hidden columns, Rows set aside, Filter, Full view, Save/Report/Delete, Text/JSON, and Text editor verified with 0 errors.");
 } finally {
   cdp?.close();
   chrome?.kill();

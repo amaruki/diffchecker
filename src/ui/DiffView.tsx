@@ -1,27 +1,29 @@
-import { Maximize2Icon, Minimize2Icon } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { resultLayout, resultPlaceholder } from "./styles";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { resultLayout, resultPlaceholder, statusBar, toolRow } from "./styles";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import type { FilterCondition } from "../core/filterRows";
 import { hiddenColumnsOf } from "../core/hiddenColumns";
-import { cellIndex, cellText, ROW_STATUS, type PackedSheet, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
+import { ROW_STATUS, type PackedSheetDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../core/pack";
 import { setAsideRowsOf } from "../core/setAsideRows";
 import type { DiffOptions, WorkbookSide } from "../core/types";
 import type { SheetFilter, SheetHits, SheetRowMasks, SheetSearch } from "../worker/protocol";
 import { CellDetail } from "./CellDetail";
+import { onlyChangedColumns } from "./changedColumns";
 import { ColumnPicker } from "./ColumnPicker";
+import { headerText } from "./columns";
+import { columnWidths } from "./columnWidths";
 import { FilterControls } from "./FilterControls";
 import { useWorkerRequest } from "./useWorkerRequest";
-import { DiffGrid, type DiffGridHandle, type Selection } from "./DiffGrid";
+import { DiffGrid, type Selection } from "./DiffGrid";
 import { DiffNav } from "./DiffNav";
-import { useDiffNavigation } from "./navigation";
+import { lowerBound, useDiffNavigation } from "./navigation";
 import { NO_ROWS_SELECTED, selectRow, type RowSelection } from "./rowSelection";
 import { SetAsideControls, type RowsBySide } from "./SetAsideControls";
 import { stopAt, stopKey, useSearchStops, useSheetSearch } from "./sheetSearch";
 import { SheetSearchBar } from "./SheetSearchBar";
-import { SummaryBar } from "./SummaryBar";
-import { rowDiffCount, sheetTitle } from "./summary";
+import { SheetTabs } from "./SheetTabs";
+import { SheetSummary, WorkbookSummary } from "./SummaryBar";
 
 interface DiffViewProps {
   diff: PackedWorkbookDiff;
@@ -29,11 +31,18 @@ interface DiffViewProps {
   modified: PackedWorkbook;
   options: DiffOptions;
   onlyDiffs: boolean;
+  /** Show only the columns that differ in a changed row. The comparison does not change. */
+  changedColumnsOnly: boolean;
   diffMs: number;
   /** True while options are re-diffing the same workbook pair; keeps active sheet & scroll intact. */
   stale?: boolean;
   /** False while the spreadsheet mode is hidden or a modal is open: keyboard shortcuts stay off. */
   keysEnabled: boolean;
+  /** Element above the file row that receives the tools of the current sheet. */
+  toolsHost: HTMLElement | null;
+  toolsOpen: boolean;
+  onToolsChange: (open: boolean) => void;
+  onOnlyDiffsChange: (only: boolean) => void;
   onHiddenColumnsChange: (sheet: PackedSheetDiff, columns: number[]) => void;
   onSetAsideRowsChange: (sheet: PackedSheetDiff, rows: RowsBySide) => void;
   onSearch: (search: SheetSearch) => Promise<SheetHits>;
@@ -55,25 +64,22 @@ function visibleRows({ rows }: PackedSheetDiff, onlyDiffs: boolean, masks: Sheet
     if (masks && masks.original[rows.orig[k]!] !== 1 && masks.modified[rows.mod[k]!] !== 1) continue;
     out[n++] = k;
   }
-  return out.slice(0, n);
+  return n === out.length ? out : out.slice(0, n);
 }
 
 /** Positions (indexes into `visible`) of rows that differ. Sorted ascending. */
 function diffPositions(sheet: PackedSheetDiff, visible: Int32Array): Int32Array {
-  const out: number[] = [];
-  for (let v = 0; v < visible.length; v++) if (sheet.rows.status[visible[v]!] !== SAME) out.push(v);
-  return Int32Array.from(out);
+  const { addedRows, removedRows, changedRows } = sheet.counts;
+  const out = new Int32Array(Math.min(visible.length, addedRows + removedRows + changedRows));
+  let n = 0;
+  for (let v = 0; v < visible.length; v++) if (sheet.rows.status[visible[v]!] !== SAME) out[n++] = v;
+  return out.subarray(0, n);
 }
 
 function shownColumns(colCount: number, hidden: readonly number[]): Int32Array {
   const skipped = new Set(hidden);
   // An empty sheet still shows column A, so the grid has a header.
   return Int32Array.from(Array.from({ length: Math.max(colCount, 1) }, (_, c) => c).filter((c) => !skipped.has(c)));
-}
-
-function headerText(sheet: PackedSheet | null, column: number): string {
-  const i = sheet ? cellIndex(sheet.grid, 0, column) : -1;
-  return sheet && i >= 0 ? cellText(sheet.grid, i) : "";
 }
 
 function firstDiffCol(sheet: PackedSheetDiff, k: number): number {
@@ -92,9 +98,14 @@ export function DiffView({
   modified,
   options,
   onlyDiffs,
+  changedColumnsOnly,
   diffMs,
   stale = false,
   keysEnabled,
+  toolsHost,
+  toolsOpen,
+  onToolsChange,
+  onOnlyDiffsChange,
   onHiddenColumnsChange,
   onSetAsideRowsChange,
   onSearch,
@@ -108,10 +119,9 @@ export function DiffView({
   /** Filter conditions per sheet pair, because columns differ between sheets. */
   const [filters, setFilters] = useState<Readonly<Record<string, readonly FilterCondition[]>>>({});
   const [searchText, setSearchText] = useState("");
-  const gridRef = useRef<DiffGridHandle>(null);
 
   // A new diff (options changed) may have fewer sheets; keep the active index valid.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActive((a) => (a < diff.sheets.length ? a : initialSheet(diff)));
     setSelected(null);
     setRowSelection(NO_ROWS_SELECTED);
@@ -135,66 +145,75 @@ export function DiffView({
     original: setAsideRowsOf(options.setAsideRows, "original", sheet.origName),
     modified: setAsideRowsOf(options.setAsideRows, "modified", sheet.modName),
   };
-  const columns = useMemo(() => shownColumns(sheet.colCount, hidden), [sheet, hidden]);
+  const comparedColumns = useMemo(() => shownColumns(sheet.colCount, hidden), [sheet, hidden]);
+  const idColumn = options.rowMatching === "key" ? options.keyColumn : comparedColumns[0]!;
+  const columns = useMemo(
+    () => (changedColumnsOnly ? onlyChangedColumns(comparedColumns, sheet.rows, idColumn) : comparedColumns),
+    [changedColumnsOnly, comparedColumns, sheet, idColumn],
+  );
+  /** Columns that are not in the grid, so a search cannot stop at a cell that is not there. */
+  const unsearched = useMemo(() => {
+    if (columns === comparedColumns) return hidden;
+    const inGrid = new Set(columns);
+    return Array.from({ length: sheet.colCount }, (_, c) => c).filter((c) => !inGrid.has(c));
+  }, [columns, comparedColumns, hidden, sheet]);
   const positions = useMemo(() => diffPositions(sheet, visible), [sheet, visible]);
 
   /** Visible position of the selected row, or -1 when hidden by the filter. */
-  const currentPos = useMemo(() => {
-    if (!selected) return -1;
-    let lo = 0;
-    let hi = visible.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const k = visible[mid]!;
-      if (k === selected.k) return mid;
-      if (k < selected.k) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    return -1;
-  }, [selected, visible]);
-
-  const visibleSelection = currentPos >= 0 ? selected : null;
+  const index = selected ? lowerBound(visible, selected.k) : -1;
+  const currentPos = selected && visible[index] === selected.k ? index : -1;
+  const visibleSelection = selected && currentPos >= 0 && columns[lowerBound(columns, selected.col)] === selected.col ? selected : null;
 
   const goTo = useCallback(
     (v: number) => {
       const k = visible[v];
-      if (k === undefined) return;
-      const col = firstDiffCol(sheet, k);
+      if (k === undefined || columns.length === 0) return;
+      const first = lowerBound(columns, firstDiffCol(sheet, k));
+      const col = columns[Math.min(first, columns.length - 1)]!;
       setSelected({ k, col });
-      gridRef.current?.reveal(v, col);
     },
-    [visible, sheet],
+    [visible, sheet, columns],
   );
 
   const { next, prev, current: currentDiff } = useDiffNavigation(positions, currentPos, goTo, keysEnabled);
-  const onDiffRow = currentDiff >= 0;
+  // Start each sheet at a real difference. Keep the user's cell when filters still include it.
+  useLayoutEffect(() => {
+    if (visibleSelection || !positions.length || !columns.length || stale) return;
+    const nextIndex = lowerBound(positions, index);
+    goTo(positions[Math.min(nextIndex, positions.length - 1)]!);
+  }, [visibleSelection, positions, columns, index, goTo, stale]);
 
   const showFormulas = options.compareMode === "formulas";
   const search = useSheetSearch(onSearch, {
     query: searchText.trim(),
     origIndex: sheet.origIndex,
     modIndex: sheet.modIndex,
-    hidden,
+    hidden: unsearched,
     formulas: showFormulas,
   });
+  const widths = useMemo(
+    () => columnWidths(Math.max(sheet.colCount, 1), sheet.rows, left?.grid ?? null, right?.grid ?? null, showFormulas),
+    [sheet, left, right, showFormulas],
+  );
   const stops = useSearchStops(search, sheet.rows, visible, left?.grid ?? null, right?.grid ?? null);
   const goToMatch = (stop: number) => {
     const { visibleRow, col } = stopAt(stop);
     setSelected({ k: visible[visibleRow]!, col });
-    gridRef.current?.reveal(visibleRow, col);
   };
 
   const onSelectRow = (side: WorkbookSide, k: number, extend: boolean) =>
     setRowSelection((current) => selectRow(current, sheet.rows, visible, side, k, extend));
 
-  const header = (c: number) => headerText(right, c) || headerText(left, c);
+  const header = (c: number) => headerText(right?.grid ?? null, c) || headerText(left?.grid ?? null, c);
 
   const selectSheet = (i: number) => {
+    if (i === active) return;
     setActive(i);
     setSelected(null);
     setRowSelection(NO_ROWS_SELECTED);
   };
 
+  const filtered = conditions.length > 0 || hidden.length > 0 || changedColumnsOnly || setAside.original.length + setAside.modified.length > 0;
   const emptyText = masks
     ? "No rows match the filter."
     : onlyDiffs
@@ -205,104 +224,81 @@ export function DiffView({
 
   return (
     <section className={`${resultLayout} data-[stale=true]:opacity-75`} data-stale={stale}>
-      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border">
-        <nav className="workbench-scroll -mb-px flex min-w-0 flex-1 basis-48 items-center gap-1 overflow-x-auto" aria-label="Sheets">
-          {diff.sheets.map((s, i) => {
-            const n = rowDiffCount(s.counts);
-            const isActive = i === active;
-            return (
-              <button
-                key={`${s.origIndex}:${s.modIndex}`}
-                type="button"
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => selectSheet(i)}
-                className="group relative inline-flex min-h-9 shrink-0 select-none items-center gap-1.5 border-b-2 border-transparent px-3 py-1.5 text-[13px] font-medium text-muted-foreground motion-safe:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:border-signal aria-[current=page]:text-foreground pointer-coarse:min-h-11"
-              >
-                <span className="max-w-64 truncate">{sheetTitle(s)}</span>
-                {s.status !== "matched" && (
-                  <Badge tone={s.status === "added" ? "add" : s.status === "removed" ? "rem" : "chg"}>{s.status}</Badge>
-                )}
-                {s.identical ? (
-                  <>
-                    <span className="text-xs font-semibold text-add" title="No differences" aria-hidden>
-                      ✓
-                    </span>
-                    <span className="sr-only">No differences</span>
-                  </>
-                ) : (
-                  n > 0 && (
-                    <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground tabular-nums group-aria-[current=page]:bg-signal-subtle group-aria-[current=page]:text-accent-foreground">
-                      {n.toLocaleString()}
-                      <span className="sr-only"> {n === 1 ? "difference" : "differences"}</span>
-                    </span>
-                  )
-                )}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 pb-1.5">
-          <SheetSearchBar
-            text={searchText}
-            onTextChange={setSearchText}
-            state={search}
-            stops={stops}
-            current={visibleSelection ? stopKey(currentPos, visibleSelection.col) : -1}
-            onGoTo={goToMatch}
-          />
-          <FilterControls
-            key={`filter:${active}`}
-            columnCount={sheet.colCount}
-            header={header}
-            conditions={conditions}
-            onChange={(next) => setFilters({ ...filters, [pairKey]: next })}
-            state={filter}
-            shownRows={visible.length}
-          />
-          <ColumnPicker
-            key={`columns:${active}`}
-            columnCount={sheet.colCount}
-            header={header}
-            hidden={hidden}
-            onChange={(next) => onHiddenColumnsChange(sheet, next)}
-          />
-          <SetAsideControls
-            key={`rows:${active}`}
-            selected={rowSelection.rows}
-            onClearSelection={() => setRowSelection(NO_ROWS_SELECTED)}
-            setAside={setAside}
-            onChange={(rows) => onSetAsideRowsChange(sheet, rows)}
-            grids={{ original: left?.grid ?? null, modified: right?.grid ?? null }}
-            hiddenColumns={hidden}
-          />
-          <Button variant="outline" size="sm" onClick={() => onExpandedChange(!expanded)}>
-            {expanded ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-            {expanded ? "Exit full view" : "Full view"}
-          </Button>
-        </div>
-      </div>
+      {toolsHost &&
+        createPortal(
+          <div className={toolRow}>
+            <DiffNav
+              onPrev={prev}
+              onNext={next}
+              total={positions.length}
+              current={currentDiff}
+              onJump={(i) => goTo(positions[i]!)}
+              noun="Difference"
+              emptyText="No differing rows"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto min-[901px]:hidden"
+              aria-expanded={toolsOpen}
+              onClick={() => onToolsChange(!toolsOpen)}
+            >
+              {toolsOpen ? "Hide tools" : filtered ? "Tools · Filtered" : "Tools"}
+            </Button>
+            <div className={toolsOpen ? "contents" : "hidden min-[901px]:contents"}>
+              <SheetSummary sheet={sheet} filtered={!!masks} />
+              <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1 max-[900px]:ml-0">
+                <SheetSearchBar
+                  text={searchText}
+                  onTextChange={setSearchText}
+                  state={search}
+                  stops={stops}
+                  current={visibleSelection ? stopKey(currentPos, visibleSelection.col) : -1}
+                  onGoTo={goToMatch}
+                />
+                <FilterControls
+                  key={`filter:${active}`}
+                  columnCount={sheet.colCount}
+                  header={header}
+                  conditions={conditions}
+                  onChange={(next) => setFilters({ ...filters, [pairKey]: next })}
+                  state={filter}
+                  shownRows={visible.length}
+                />
+                <ColumnPicker
+                  key={`columns:${active}`}
+                  columnCount={sheet.colCount}
+                  header={header}
+                  hidden={hidden}
+                  onChange={(next) => onHiddenColumnsChange(sheet, next)}
+                />
+                <SetAsideControls
+                  key={`rows:${active}`}
+                  selected={rowSelection.rows}
+                  onClearSelection={() => setRowSelection(NO_ROWS_SELECTED)}
+                  setAside={setAside}
+                  onChange={(rows) => onSetAsideRowsChange(sheet, rows)}
+                  grids={{ original: left?.grid ?? null, modified: right?.grid ?? null }}
+                  hiddenColumns={hidden}
+                />
+                <Button variant="ghost" size="sm" onClick={() => {
+                  onToolsChange(false);
+                  onExpandedChange(!expanded);
+                }}>
+                  {expanded ? "Exit full view" : "Full view"}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          toolsHost,
+        )}
 
-      <SummaryBar
-        diff={diff}
-        sheet={sheet}
-        diffMs={diffMs}
-        nav={
-          <DiffNav
-            onPrev={prev}
-            onNext={next}
-            total={positions.length}
-            current={onDiffRow ? currentDiff : -1}
-            noun="Difference"
-            emptyText="No differing rows"
-          />
-        }
-      />
+      <CellDetail sheet={sheet} left={left} right={right} selected={visibleSelection} />
 
       {visible.length === 0 ? (
-        <p className={resultPlaceholder}>{emptyText}</p>
+        <p className={`${resultPlaceholder} flex-1`}>{emptyText}</p>
       ) : (
         <DiffGrid
-          ref={gridRef}
           sheet={sheet}
           left={left}
           right={right}
@@ -312,6 +308,7 @@ export function DiffView({
           rightSheet={sheet.modName ?? "(sheet not present)"}
           visible={visible}
           columns={columns}
+          widths={widths}
           hits={search.status === "done" ? search.result : null}
           selected={visibleSelection}
           onSelect={setSelected}
@@ -324,7 +321,21 @@ export function DiffView({
       <p id="cell-navigation" className="sr-only">
         Use the arrow keys, Home, and End to select a cell and read its details. Press Shift and Space to select its row in the focused pane.
       </p>
-      <CellDetail sheet={sheet} left={left} right={right} selected={visibleSelection} />
+      <div className={statusBar}>
+        <Button
+          size="sm"
+          variant={onlyDiffs ? "default" : "outline"}
+          className={expanded ? "rounded-none" : "rounded-none min-[901px]:hidden"}
+          aria-pressed={onlyDiffs}
+          onClick={() => onOnlyDiffsChange(!onlyDiffs)}
+        >
+          Changes only
+        </Button>
+        <SheetTabs sheets={diff.sheets} active={active} onSelect={selectSheet} />
+        <div className={toolsOpen ? "flex basis-full justify-end min-[901px]:contents" : "hidden min-[901px]:contents"}>
+          <WorkbookSummary diff={diff} diffMs={diffMs} />
+        </div>
+      </div>
     </section>
   );
 }

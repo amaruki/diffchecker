@@ -239,6 +239,12 @@ export function isDateSerial(grid: PackedGrid, i: number): boolean {
   return STORED_TYPES[grid.types[i]!] === "dateSerial";
 }
 
+/** Numbers and dates, which spreadsheet programs align to the right of a cell. */
+export function isNumeric(grid: PackedGrid, i: number): boolean {
+  const type = CELL_TYPE[STORED_TYPES[grid.types[i]!]!];
+  return type === "n" || type === "d";
+}
+
 /** True when a number format can make the display text differ from the raw value. */
 export function hasFormattedText(grid: PackedGrid, i: number): boolean {
   const type = STORED_TYPES[grid.types[i]!]!;

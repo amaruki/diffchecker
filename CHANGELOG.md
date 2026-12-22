@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Editing in the text comparison:** **Edit**, or a double-click on a line, turns that pane into an editor at the same line, with line numbers and live change colors. The other pane follows the cursor, and `Escape` closes the editor. It replaces the separate input boxes above the result.
 - **Format:** Replaces JSON source with the formatted text of the comparison while you edit it.
+- **Reading progress:** The file row shows how much of a workbook has been read, and which file waits for the other one.
+- **Only changed columns:** Shows the first column (or the key column) and the columns that differ inside a changed row. The comparison and its counts do not change.
 - **Hidden columns:** **Columns** above the spreadsheet result chooses which columns of a sheet are shown and compared. Differences in hidden columns are ignored, so showing only an ID column leaves only ID differences. With **Key column** row matching, these are the added and removed IDs.
 - **Rows set aside:** Click row numbers in the spreadsheet result to select rows on either side, then set them aside. They leave the comparison and move to the **Rows** list, and the rows below match again. Any row can be put back.
 - **Filter in the spreadsheet result:** Shows only the rows whose column values meet one or more conditions, such as "Status equals Closed". A row shows when either side meets them all. The comparison and its counts do not change.
@@ -19,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Layout:** The panes now run to the window edges instead of sitting in a stack of boxes, so more rows fit on the screen. File names are directly above their panes, the selected cell shows in a bar above the grid, and the sheet tabs are at the bottom.
+- **Column names and widths:** The text of the first row shows beside the column letters, so it stays in view deep in a sheet. Columns fit their content, from 72 to 320 px wide.
+- **Cells:** Numbers and dates align to the right, and text uses IBM Plex Sans, which draws `I`, `l`, and `1` differently. When a changed cell is too narrow, the old value is cut before the new one.
 - **Large workbooks:** `.xlsx` files now stream into a compact grid instead of an object per cell. The limits rise from 350 MB to 2 GB of expanded data and from 2,000,000 to 15,000,000 cells per workbook. This needs a browser with `DecompressionStream("deflate-raw")`: Chrome 103, Firefox 113, Safari 16.4, or later.
 
 ### Fixed

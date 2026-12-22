@@ -1,4 +1,4 @@
-import { ListFilterIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,11 +41,11 @@ export function FilterControls(props: FilterControlsProps) {
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger render={<Button variant="outline" size="sm" />}>
-          <ListFilterIcon aria-hidden />
-          Filter
+        <PopoverTrigger render={<Button variant="ghost" size="sm" />}>
+        Filter
           {state.status === "running" && <span className={spinner} role="status" aria-label="Filtering" />}
           {state.status === "done" && <Badge tone="accent">{plural(shownRows, "row")}</Badge>}
+          <ChevronDownIcon className="text-muted-foreground" aria-hidden />
         </PopoverTrigger>
         <PopoverContent className="w-[36rem]">
           <ConditionForm

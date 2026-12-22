@@ -28,12 +28,13 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
   - **Strict row number** — compares row `N` directly against row `N`.
   - **Key column** — aligns rows by the value in a chosen column so reordered rows do not appear as differences.
 - **Granular comparison options:** Ignore case, trim whitespace, ignore empty cells, and switch between **computed values** and **formula text** (`ƒ` marks formula changes).
-- **Virtualized side-by-side grid:** Synchronized scrolling powered by `@tanstack/react-virtual`, color-coded statuses (green = added, red = removed, yellow = changed with old value struck through), dotted merged-range cells, and an **"Only rows with differences"** filter.
+- **Virtualized side-by-side grid:** Synchronized scrolling powered by `@tanstack/react-virtual`, color-coded statuses (green = added, red = removed, yellow = changed with old value struck through), dotted merged-range cells, and columns that fit their content. The column names from the first row stay in view while you scroll.
+- **Only what changed:** **Only changed rows** hides the rows that are equal. **Only changed columns** keeps the first column (or the key column) and the columns that differ inside a changed row. Neither one changes the comparison.
 - **Hidden columns:** **Columns** chooses which columns of a sheet are shown and compared. Show only an ID column and match rows by that key column to list the IDs that were added or removed.
 - **Rows set aside:** Select rows by their row numbers on either side and move them to a separate list, so the rows below match again. Any row can be put back.
 - **Filter:** Show only the rows whose column values meet your conditions, without running the comparison again. Select the filtered rows to set them aside together.
 - **Search & full view:** Search both sides of the current sheet, by displayed text or stored value, and expand the result to fill the window.
-- **Summary bar & parity view:** Per-sheet and per-type counts (rows, cells, merged ranges) plus a clear **"Matched – no differences found"** state.
+- **Counts & parity view:** Counts of the current sheet (rows, cells, merged ranges) above the grid and of the whole workbook beside the sheet tabs, plus a clear **"Matched – no differences found"** state.
 - **Actionable errors:** Clear diagnostics for empty files, non-ZIP files (such as CSV renamed to `.xlsx`), legacy `.xls`, password-protected workbooks, and truncated or malformed archives.
 
 ### Text & JSON Mode
@@ -47,7 +48,8 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 
 ### UX, Saved Comparisons & Navigation
 
-- **Stage-aware layout:** Drop zones / editors fill the viewport when empty and collapse into compact strips once results appear. Includes built-in sample loaders on both modes.
+- **Starting a comparison:** Choose both files at once or fill Original and Modified separately. Workbook panels show reading progress and errors. Text editors also accept pasted input. Comparison starts automatically.
+- **Reviewing changes:** The first change is selected automatically. Enter a number in the navigation field and press Enter to jump to a changed row or text block. On narrow screens, open **Tools** for settings and file actions. Select the sheet count beside the tabs for the workbook summary.
 - **Frictionless swapping & batch drops:** Drop two files at once anywhere on the page to load both sides (`Original` and `Modified`), drop one file onto either half, use **New comparison…** to pick both workbooks at once, or click **⇄ Swap** to flip sides without reloading.
 - **Change ruler:** Interactive overview strip beside the panes showing added/removed/changed rows and the current viewport window—click or drag to jump.
 - **Saved comparisons in the browser:**
