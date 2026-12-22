@@ -21,7 +21,7 @@ Because Diffcheck parses untrusted user-supplied `.xlsx`/`.xlsm`, JSON, text, an
 
 | Version | Supported |
 |---|---|
-| `1.x` (`main`) | Yes |
+| Latest stable `1.x` release | Yes |
 
 ## Reporting a Vulnerability
 

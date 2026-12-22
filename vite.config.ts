@@ -10,8 +10,7 @@ import react from "@vitejs/plugin-react";
  *
  * NOTE for production web servers: Dedicated Web Workers (`/assets/*.worker-*.js`) only
  * inherit CSP from HTTP response headers, not from HTML `<meta>` tags. Always serve all
- * assets (including worker JS files) with `Content-Security-Policy: ${HTTP_CSP}` and
- * `X-Frame-Options: DENY`.
+ * assets (including worker JS files) with the headers below.
  */
 const PRODUCTION_CSP = [
   "default-src 'self'",
@@ -26,11 +25,24 @@ const PRODUCTION_CSP = [
   "form-action 'none'",
 ].join("; ");
 
-const HTTP_CSP = `${PRODUCTION_CSP}; frame-ancestors 'none'`;
+const headers = {
+  "Content-Security-Policy": `${PRODUCTION_CSP}; frame-ancestors 'none'`,
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+};
 
 function productionCspPlugin(): Plugin {
   return {
     name: "diffcheck-production-csp",
+    generateBundle() {
+      const rules = Object.entries(headers).map(([name, value]) => `  ${name}: ${value}`);
+      this.emitFile({ type: "asset", fileName: "_headers", source: ["/*", ...rules, ""].join("\n") });
+      const tag = process.env.RELEASE_TAG;
+      if (tag) {
+        const source = JSON.stringify({ tag, version: tag.slice(1), commit: process.env.GITHUB_SHA });
+        this.emitFile({ type: "asset", fileName: "version.json", source });
+      }
+    },
     transformIndexHtml: {
       order: "post",
       handler(html, ctx) {
@@ -59,11 +71,5 @@ export default defineConfig({
     assetsInlineLimit: 0,
   },
   server: { port: 5173 },
-  preview: {
-    headers: {
-      "Content-Security-Policy": HTTP_CSP,
-      "X-Frame-Options": "DENY",
-      "X-Content-Type-Options": "nosniff",
-    },
-  },
+  preview: { headers },
 });

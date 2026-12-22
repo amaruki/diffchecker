@@ -25,6 +25,13 @@ if (/<script(?![^>]*\bsrc=)[^>]*>/i.test(decodedHtml)) {
   throw new Error("dist/index.html contains an inline <script> tag, which violates strict script-src 'self'.");
 }
 
+const headers = readFileSync("dist/_headers", "utf8");
+assert(headers.startsWith("/*\n  Content-Security-Policy:") && headers.includes("connect-src 'self'"), "Cloudflare serves CSP on all assets");
+if (process.env.RELEASE_TAG) {
+  const release = JSON.parse(readFileSync("dist/version.json", "utf8"));
+  assert(`v${release.version}` === process.env.RELEASE_TAG && release.commit === process.env.GITHUB_SHA, "release version and commit match");
+}
+
 const chromeBin = Bun.which("chromium") ?? Bun.which("google-chrome");
 if (!chromeBin) {
   if (process.env.CI) {
