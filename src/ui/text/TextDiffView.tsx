@@ -10,6 +10,7 @@ import type { JsonChange } from "../../text/types";
 import { lineStarts } from "../../text/lines";
 import { alignLinesToView, changeStarts, lineToRow, rowToVisible, visibleLines } from "../../text/view";
 import { ChangeRuler } from "../ChangeRuler";
+import { visibleStatus } from "../visibleStatus";
 import { DiffNav } from "../DiffNav";
 import { upperBound, useDiffNavigation } from "../navigation";
 import type { Side } from "../../worker/protocol";
@@ -67,7 +68,7 @@ export function TextDiffView({ diff, diffMs, onlyChanges, originalName, modified
   const starts = useMemo(() => changeStarts(visible, diff.rows.status), [visible, diff]);
   const kToV = useMemo(() => rowToVisible(visible, diff.rows.length), [visible, diff]);
   /** Ruler marks: status per visible entry; collapsed gaps draw nothing. */
-  const codes = useMemo(() => Uint8Array.from(visible, (k) => (k >= 0 ? diff.rows.status[k]! : SAME)), [visible, diff]);
+  const codes = useMemo(() => visibleStatus(visible, diff.rows.status), [visible, diff]);
   const currentPos = selectedK >= 0 && selectedK < kToV.length ? kToV[selectedK]! : -1;
   const visibleSelectedK = currentPos >= 0 ? selectedK : -1;
 
