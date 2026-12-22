@@ -3,7 +3,7 @@ import { ROW_STATUS } from "../src/core/pack";
 import { decodeText, TextDecodeError } from "../src/text/decode";
 import { diffTexts } from "../src/text/diffText";
 import { inlineDiff } from "../src/text/inline";
-import { canonicalJson, childPath, diffJson, formatPath, JsonParseError, lineResolver, parseJson, printJson } from "../src/text/json";
+import { canonicalJson, childPath, formatPath, JsonParseError, lineResolver, parseJson, printJson, type JsonValue } from "../src/text/json";
 import { lineStarts, splitLines } from "../src/text/lines";
 import { areSourceLines, highlightsAt, lineAt, packLines, packTextDiff } from "../src/text/pack";
 import { DEFAULT_TEXT_OPTIONS, type TextDiffOptions, type TextInput } from "../src/text/types";
@@ -303,7 +303,7 @@ describe("line pairing inside a gap", () => {
 
 describe("JSON numbers that a double cannot hold", () => {
   const lines = (json: string) => printJson(parseJson(json), false);
-  const changes = (a: string, b: string) => diffJson(parseJson(a), parseJson(b), { sortKeys: true }).changes.map((c) => [c.kind, c.oldValue, c.newValue]);
+  const changes = (a: string, b: string) => diffTexts(txt(a), txt(b), opts({ format: "json" })).json!.changes.map((c) => [c.kind, c.oldValue, c.newValue]);
 
   test("large ids that round to one double are different", () => {
     expect(changes('{"id":9007199254740993}', '{"id":9007199254740992}')).toEqual([["changed", "9007199254740993", "9007199254740992"]]);
@@ -339,5 +339,64 @@ describe("JSON numbers that a double cannot hold", () => {
   test("an error names its place in the original text", () => {
     expect(() => parseJson('{\n"a": 12345678901234567890,\n"b": 01234567890123456789\n}')).toThrow(JsonParseError);
     expect(() => parseJson("[12345678901234567890 x]")).toThrow(JsonParseError);
+  });
+});
+
+describe("JSON lines and the change list", () => {
+  const shown = (a: string, b: string, sortKeys = true) => {
+    const d = diffTexts(txt(a), txt(b), opts({ format: "json", sortKeys }));
+    return d.rows.filter((r) => r.status !== "same").map((r) => [r.orig < 0 ? null : lineAt(d.left, r.orig).trim(), r.mod < 0 ? null : lineAt(d.right, r.mod).trim()]);
+  };
+
+  test("a changed value shows on one row, however different it is", () => {
+    expect(shown('{"a":"one two three","b":1}', '{"a":"four five six","b":1}')).toEqual([['"a": "one two three",', '"a": "four five six",']]);
+    expect(shown('{"a":1}', '{"a":{"b":2}}')).toEqual([['"a": 1', '"a": {'], [null, '"b": 2'], [null, "}"]]);
+    expect(shown('{"a":[]}', '{"a":[1]}')).toEqual([['"a": []', '"a": ['], [null, "1"], [null, "]"]]);
+  });
+
+  test("another key is one removed and one added line, as in the list", () => {
+    expect(shown('{"timeout":3000}', '{"timeoutMs":3000}')).toEqual([['"timeout": 3000', null], [null, '"timeoutMs": 3000']]);
+  });
+
+  test("a key that moved shows at both places when key order counts", () => {
+    expect(shown('{"a":1,"b":2,"c":3}', '{"b":2,"c":3,"a":1}', false)).toEqual([['"a": 1,', null], [null, '"a": 1']]);
+  });
+
+  test("on random documents both views name the same pairs, and every line shows once in order", () => {
+    let seed = 5;
+    const int = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const value = (depth: number): JsonValue => {
+      const kind = int(depth > 3 ? 4 : 8);
+      if (kind < 2) return int(4);
+      if (kind === 2) return `w${int(3)} x${int(3)}`;
+      if (kind === 3) return int(2) ? null : true;
+      if (kind < 6) return Array.from({ length: int(5) }, () => value(depth + 1));
+      return Object.fromEntries(Array.from({ length: int(5) }, () => [`k${int(6)}`, value(depth + 1)]));
+    };
+    const edit = (v: JsonValue): JsonValue => {
+      if (int(8) === 0) return value(2);
+      if (Array.isArray(v)) return v.flatMap((x) => (int(8) === 0 ? [] : int(8) === 0 ? [value(2), edit(x)] : [edit(x)]));
+      if (typeof v === "object" && v !== null) {
+        const entries = Object.entries(v).filter(() => int(8) > 0).map(([k, x]) => [int(10) === 0 ? "k9" : k, edit(x)] as const);
+        return Object.fromEntries(int(4) === 0 ? entries.reverse() : entries);
+      }
+      return v;
+    };
+    for (let i = 0; i < 1500; i++) {
+      const a = value(0);
+      const b = edit(a);
+      const sortKeys = i % 3 > 0;
+      const d = diffTexts(txt(JSON.stringify(a)), txt(JSON.stringify(b)), opts({ format: "json", sortKeys }));
+      expect(d.rows.map((r) => r.orig).filter((n) => n >= 0)).toEqual(Array.from({ length: d.left.count }, (_, n) => n));
+      expect(d.rows.map((r) => r.mod).filter((n) => n >= 0)).toEqual(Array.from({ length: d.right.count }, (_, n) => n));
+      if (!sortKeys) continue;
+      const rowOfOrig = new Map(d.rows.map((r) => [r.orig, r]));
+      const rowOfMod = new Map(d.rows.map((r) => [r.mod, r]));
+      for (const c of d.json!.changes) {
+        if (c.origLine >= 0) expect([rowOfOrig.get(c.origLine)!.mod, c.kind]).toEqual([c.modLine, c.kind]);
+        else expect(rowOfMod.get(c.modLine)!.orig).toBe(-1);
+      }
+      expect(d.identical).toBe(d.json!.total === 0);
+    }
   });
 });

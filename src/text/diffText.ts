@@ -3,6 +3,7 @@ import { ascending } from "../core/ascending";
 import { Interner } from "../core/intern";
 import { inlineDiff } from "./inline";
 import {
+  arrayPairing,
   diffJson,
   exceedsJsonDepth,
   exceedsRawJsonDepth,
@@ -13,6 +14,7 @@ import {
   printJson,
   type JsonValue,
 } from "./json";
+import { alignJsonLines } from "./jsonLines";
 import { lineIds } from "./lineIds";
 import { isBlank, lineWordBag, normalizeLine, splitLines, unifyLineEndings, wordBagSimilarity, type WordBag } from "./lines";
 import { lineAt, packLines, type PackedLines } from "./pack";
@@ -26,7 +28,8 @@ interface Prepared {
   formsL: PackedLines;
   formsR: PackedLines;
   notes: TextNote[];
-  json: TextDiff["json"];
+  /** `pairs` holds every line of both sides. */
+  json: { changes: NonNullable<TextDiff["json"]>; pairs: RowPair[] } | null;
 }
 
 const side = (i: number) => (i === 0 ? "Original" : "Modified");
@@ -92,6 +95,7 @@ function prepare(a: TextInput, b: TextInput, opts: TextDiffOptions): Prepared {
   if (notes.length > 0) return prepareText(a, b, opts, notes);
 
   try {
+    const structure = { sortKeys: opts.sortKeys, pairArrays: arrayPairing(opts.sortKeys) };
     const pa = packLines(printJson(values[0], opts.sortKeys));
     const pb = packLines(printJson(values[1], opts.sortKeys));
     return {
@@ -101,7 +105,10 @@ function prepare(a: TextInput, b: TextInput, opts: TextDiffOptions): Prepared {
       formsL: pa,
       formsR: pb,
       notes,
-      json: diffJson(values[0], values[1], { sortKeys: opts.sortKeys }),
+      json: {
+        changes: diffJson(values[0], values[1], structure),
+        pairs: alignJsonLines(values[0], values[1], structure),
+      },
     };
   } catch (err) {
     // Nesting deep enough or formatted size large enough to exceed safe limits.
@@ -172,14 +179,17 @@ function withBlanks(pairs: RowPair[], blanksA: number[], blanksB: number[]): Lin
   return out;
 }
 
-export function diffTexts(original: TextInput, modified: TextInput, opts: TextDiffOptions): TextDiff {
-  const prep = prepare(original, modified, opts);
-  const skipBlank = prep.format === "text" && opts.ignoreBlankLines;
-  const ids = lineIds(prep.formsL, prep.formsR, prep.format === "json");
+function pairTextLines(prep: Prepared, ids: { left: Int32Array; right: Int32Array }, skipBlank: boolean): LinePair[] {
   const exact = (p: RowPair) => p.orig !== -1 && p.mod !== -1 && ids.left[p.orig] === ids.right[p.mod];
   const a = linesToAlign(prep.formsL, ids.left, skipBlank);
   const b = linesToAlign(prep.formsR, ids.right, skipBlank);
-  const pairs = withBlanks(alignLines(prep, a.lines, b.lines, exact), a.blanks, b.blanks);
+  return withBlanks(alignLines(prep, a.lines, b.lines, exact), a.blanks, b.blanks);
+}
+
+export function diffTexts(original: TextInput, modified: TextInput, opts: TextDiffOptions): TextDiff {
+  const prep = prepare(original, modified, opts);
+  const ids = lineIds(prep.formsL, prep.formsR, prep.format === "json");
+  const pairs = prep.json?.pairs ?? pairTextLines(prep, ids, opts.ignoreBlankLines);
 
   const trimInlineEdges = prep.format === "text" && opts.ignoreWhitespace;
   const tokenNorm =
@@ -188,7 +198,7 @@ export function diffTexts(original: TextInput, modified: TextInput, opts: TextDi
       : (t: string) => (opts.ignoreWhitespace && /^\s+$/.test(t) ? " " : opts.ignoreCase ? t.toLowerCase() : t);
 
   const counts: TextCounts = { added: 0, removed: 0, changed: 0, unchanged: 0 };
-  const rows: AlignedLine[] = pairs.map(({ orig, mod, blank }) => {
+  const rows = pairs.map(({ orig, mod, blank }: LinePair): AlignedLine => {
     if (blank) {
       counts.unchanged++;
       return { orig, mod, status: "same" };
@@ -226,7 +236,7 @@ export function diffTexts(original: TextInput, modified: TextInput, opts: TextDi
             : "whitespace, case or blank lines ignored by the options";
     notes.push({ level: "info", message: `The inputs are not byte-identical. They differ only in ${why}.` });
   }
-  if (prep.format === "json" && !identical && prep.json?.total === 0) {
+  if (prep.format === "json" && !identical && prep.json?.changes.total === 0) {
     notes.push({ level: "info", message: "The documents hold the same data. Only the key order differs." });
   }
 
@@ -239,6 +249,6 @@ export function diffTexts(original: TextInput, modified: TextInput, opts: TextDi
     counts,
     identical,
     rawIdentical,
-    json: prep.json,
+    json: prep.json?.changes ?? null,
   };
 }
