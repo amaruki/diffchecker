@@ -205,8 +205,7 @@ try {
   await cdp.send("Log.enable");
 
   await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
-  const theme = `document.querySelector('select[aria-label="Theme"]')`;
-  await cdp.waitFor(`${theme}?.value === 'system'`, "default to the system theme");
+  await cdp.waitFor(`document.documentElement.dataset.theme === 'system'`, "default to the system theme");
 
   const version = process.env.RELEASE_TAG || "Unreleased";
   const changelog = `document.querySelector('button[aria-controls="changelog"]')`;
@@ -221,21 +220,15 @@ try {
   }
   await cdp.clickRequired(`document.querySelector('#changelog button[aria-label="Close changelog"]')`, "close changelog");
 
-  // 1. System follows the OS until the user chooses a fixed theme.
-  const setTheme = (value: string) => cdp!.eval(`(() => {
-    const select = ${theme};
-    select.value = ${JSON.stringify(value)};
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
+  // 1. One click overrides the OS, another restores automatic changes.
   const dark = "document.documentElement.classList.contains('dark')";
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await cdp.waitFor(dark, "follow dark system theme");
-  await setTheme("light");
-  await cdp.waitFor(`!${dark}`, "override system with light theme");
+  await cdp.clickRequired(`document.querySelector('button[aria-label="Switch to light mode"]')`, "light mode toggle");
+  await cdp.waitFor(`!${dark} && localStorage.getItem('diffcheck-theme') === 'light'`, "remember light override");
+  await cdp.clickRequired(`document.querySelector('button[aria-label="Switch to dark mode"]')`, "dark mode toggle");
+  await cdp.waitFor(`${dark} && document.documentElement.dataset.theme === 'system'`, "restore dark system theme");
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
-  await setTheme("dark");
-  await cdp.waitFor(dark, "override system with dark theme");
-  await setTheme("system");
   await cdp.waitFor(`!${dark}`, "resume following the system theme");
 
   // 2. Load Spreadsheet sample & verify diff renders

@@ -56,7 +56,7 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 - **Saved comparisons in the browser:**
   - **Spreadsheet:** **Save result** stores compact read-only reports in IndexedDB (or choose **Save with source files** to reopen workbooks and tweak settings later, with deduplication when Web Crypto is available).
   - **Text & JSON:** **Save comparison** persists both inputs and settings in `localStorage`.
-- **Responsive & accessible:** Adapts cleanly on mobile widths (`≤ 900 px`) and supports light, dark, and system themes.
+- **Responsive & accessible:** Adapts cleanly on mobile widths (`≤ 900 px`) and follows your system theme by default. Select the sun or moon to switch modes. Switching back to your system’s current mode restores automatic changes.
 
 #### Keyboard Shortcuts
 

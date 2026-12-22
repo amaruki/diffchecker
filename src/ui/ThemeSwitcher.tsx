@@ -1,62 +1,43 @@
-import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
+import { MoonIcon, SunIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 
-const THEMES = { system: MonitorIcon, light: SunIcon, dark: MoonIcon };
-type Theme = keyof typeof THEMES;
-
-function isTheme(value: unknown): value is Theme {
-  return typeof value === "string" && Object.hasOwn(THEMES, value);
-}
+const system = window.matchMedia("(prefers-color-scheme: dark)");
 
 export function ThemeSwitcher() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const initial = document.documentElement.dataset.theme;
-    return isTheme(initial) ? initial : "system";
-  });
+  const root = document.documentElement;
+  const [dark, setDark] = useState(() => root.classList.contains("dark"));
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = theme;
-    const system = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      root.classList.toggle("dark", theme === "dark" || (theme === "system" && system.matches));
+    const followSystem = () => {
+      if (root.dataset.theme !== "system") return;
+      root.classList.toggle("dark", system.matches);
+      setDark(system.matches);
     };
-    apply();
-    if (theme === "system") {
-      system.addEventListener("change", apply);
-      return () => system.removeEventListener("change", apply);
-    }
-  }, [theme]);
+    followSystem();
+    system.addEventListener("change", followSystem);
+    return () => system.removeEventListener("change", followSystem);
+  }, [root]);
 
-  const selectTheme = (value: Theme) => {
-    setTheme(value);
+  const toggle = () => {
+    const next = !dark;
+    // Switching back to the system color restores automatic changes.
+    const theme = next === system.matches ? "system" : next ? "dark" : "light";
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", next);
+    setDark(next);
     try {
-      localStorage.setItem("diffcheck-theme", value);
+      localStorage.setItem("diffcheck-theme", theme);
     } catch {
-      // Keep the choice for this page when the browser blocks storage.
+      // The toggle still works when storage is blocked.
     }
   };
 
-  const ThemeIcon = THEMES[theme];
+  const label = dark ? "Switch to light mode" : "Switch to dark mode";
+  const Icon = dark ? SunIcon : MoonIcon;
   return (
-    <label
-      className="relative grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-within:outline-2 focus-within:outline-ring pointer-coarse:size-11"
-      title={`Theme: ${theme}`}
-    >
-      <ThemeIcon className="size-4" aria-hidden />
-      <select
-        aria-label="Theme"
-        className="absolute inset-0 size-full cursor-pointer bg-card text-base text-foreground opacity-0"
-        value={theme}
-        onChange={(event) => {
-          const value = event.currentTarget.value;
-          if (isTheme(value)) selectTheme(value);
-        }}
-      >
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
+    <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground" aria-label={label} title={label} onClick={toggle}>
+      <Icon aria-hidden />
+    </Button>
   );
 }
