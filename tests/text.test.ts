@@ -3,7 +3,7 @@ import { ROW_STATUS } from "../src/core/pack";
 import { decodeText, TextDecodeError } from "../src/text/decode";
 import { diffTexts } from "../src/text/diffText";
 import { inlineDiff } from "../src/text/inline";
-import { canonicalJson, childPath, formatPath, lineResolver, parseJson, printJson } from "../src/text/json";
+import { canonicalJson, childPath, diffJson, formatPath, JsonParseError, lineResolver, parseJson, printJson } from "../src/text/json";
 import { lineStarts, splitLines } from "../src/text/lines";
 import { areSourceLines, highlightsAt, lineAt, packLines, packTextDiff } from "../src/text/pack";
 import { DEFAULT_TEXT_OPTIONS, type TextDiffOptions, type TextInput } from "../src/text/types";
@@ -298,5 +298,46 @@ describe("line pairing inside a gap", () => {
   test("unrelated lines become a removal plus an addition", () => {
     const d = diffTexts(txt("a\nalpha beta\nz"), txt("a\ngamma delta\nz"), opts());
     expect(d.counts).toMatchObject({ added: 1, removed: 1, changed: 0 });
+  });
+});
+
+describe("JSON numbers that a double cannot hold", () => {
+  const lines = (json: string) => printJson(parseJson(json), false);
+  const changes = (a: string, b: string) => diffJson(parseJson(a), parseJson(b), { sortKeys: true }).changes.map((c) => [c.kind, c.oldValue, c.newValue]);
+
+  test("large ids that round to one double are different", () => {
+    expect(changes('{"id":9007199254740993}', '{"id":9007199254740992}')).toEqual([["changed", "9007199254740993", "9007199254740992"]]);
+    expect(changes('{"n":1e400}', '{"n":null}')).toEqual([["type", "1e+400", "null"]]);
+  });
+
+  test("every digit is printed, and strings stay as they are", () => {
+    expect(lines('{"a":12345678901234567890,"b":"12345678901234567890","c":"\\"1234567890123456789","d":-0.12345678901234567890123}')).toEqual([
+      "{",
+      '  "a": 12345678901234567890,',
+      '  "b": "12345678901234567890",',
+      '  "c": "\\"1234567890123456789",',
+      '  "d": -0.12345678901234567890123',
+      "}",
+    ]);
+  });
+
+  test("one value written in two ways is equal", () => {
+    expect(changes("[12345678901234567890, 1.50, 1e-400]", "[1.234567890123456789e19, 15e-1, 0.1E-399]")).toEqual([]);
+    expect(changes("[10000000000000000000000, 0.30000000000000004]", "[1e22, 3.0000000000000004e-1]")).toEqual([]);
+  });
+
+  test("numbers that a double holds print as JavaScript prints them", () => {
+    for (const n of [0, 1e21, 1e-7, 0.000001, 123456789012345680000, 5e-324, 1.7976931348623157e308, 2 ** 53, 0.1 + 0.2]) {
+      expect(lines(`[${n}]`)[1]).toBe(`  ${JSON.stringify(n)}`);
+    }
+  });
+
+  test("a number and a string of the same digits differ in type", () => {
+    expect(changes('{"n":12345678901234567890}', '{"n":"12345678901234567890"}')).toEqual([["type", "12345678901234567890", '"12345678901234567890"']]);
+  });
+
+  test("an error names its place in the original text", () => {
+    expect(() => parseJson('{\n"a": 12345678901234567890,\n"b": 01234567890123456789\n}')).toThrow(JsonParseError);
+    expect(() => parseJson("[12345678901234567890 x]")).toThrow(JsonParseError);
   });
 });
