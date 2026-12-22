@@ -14,7 +14,7 @@ import type { Side } from "../worker/protocol";
 
 export type SlotState =
   | { status: "empty" }
-  /** `percent` is null while the file waits for the other one: the worker reads one at a time. */
+  /** `percent` is null until the worker starts to read the file: two large files are read one after the other. */
   | { status: "parsing"; fileName: string; requestId: number; percent: number | null; source?: File }
   | { status: "ready"; fileName: string; workbook: PackedWorkbook; parseMs: number; source?: File }
   | { status: "failed"; fileName: string; error: string };

@@ -12,6 +12,23 @@ const METHOD_STORED = 0;
 const METHOD_DEFLATE = 8;
 /** Compressed bytes handed to the inflater at a time; small slices let backpressure bound memory. */
 const INFLATE_SLICE = 64 * 1024;
+/** Longest time that reading keeps the thread from its messages. */
+const YIELD_AFTER_MS = 30;
+
+/**
+ * Streams over bytes in memory resolve as microtasks, which hold back every message to the thread.
+ * A message to itself lets them through, without the 4 ms that browsers add to repeated timers.
+ */
+function nextTask(): Promise<void> {
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+}
 
 interface ZipEntry {
   method: number;
@@ -220,6 +237,7 @@ export class XlsxPackage {
   async readText(part: string, onText: (text: string) => void): Promise<void> {
     const decoder = new TextDecoder("utf-8");
     const reader = this.open(part).getReader();
+    let resumed = performance.now();
     for (;;) {
       let result: Awaited<ReturnType<typeof reader.read>>;
       try {
@@ -233,6 +251,10 @@ export class XlsxPackage {
       assertInflatedSize(this.inflated);
       onText(decoder.decode(result.value, { stream: true }));
       this.onInflated(this.inflated);
+      if (performance.now() - resumed > YIELD_AFTER_MS) {
+        await nextTask();
+        resumed = performance.now();
+      }
     }
     onText(decoder.decode());
   }
