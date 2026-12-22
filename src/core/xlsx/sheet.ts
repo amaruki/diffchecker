@@ -1,6 +1,6 @@
 import { utils } from "xlsx";
 import { parseIsoDate, serialToMs, type CellFormat } from "../format";
-import { GridBuilder, type PackedSheet, type StoredType } from "../pack";
+import { GridBuilder, type CellSink, type PackedSheet, type StoredType } from "../pack";
 import { MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_WORKBOOK_CELLS, MAX_WORKBOOK_CHARS, MAX_WORKBOOK_ROWS, WorkbookParseError } from "./limits";
 import { shiftFormula } from "./sharedFormula";
 import { attribute, eachAttribute, type XmlHandler, type XmlTag } from "./xml";
@@ -20,14 +20,49 @@ interface CellContent {
   raw: string;
 }
 
-interface ParsedCell extends CellContent {
-  col: number;
-  formatId: number;
-  formula: string;
+/** The cells of the current row. One set of arrays serves every row, because a large sheet has millions of cells. */
+class RowCells {
+  count = 0;
+  readonly cols: number[] = [];
+  readonly types: StoredType[] = [];
+  readonly raws: string[] = [];
+  readonly formatIds: number[] = [];
+  readonly formulas: string[] = [];
+  private isAscending = true;
+
+  clear(): void {
+    this.count = 0;
+    this.isAscending = true;
+  }
+
+  add(col: number, type: StoredType, raw: string, formatId: number, formula: string): void {
+    const i = this.count++;
+    if (i > 0 && col <= this.cols[i - 1]!) this.isAscending = false;
+    this.cols[i] = col;
+    this.types[i] = type;
+    this.raws[i] = raw;
+    this.formatIds[i] = formatId;
+    this.formulas[i] = formula;
+  }
+
+  /** Positions in column order, or null when that is the order of arrival. The last cell at a column wins. */
+  order(): number[] | null {
+    if (this.isAscending) return null;
+    const byCol = new Map<number, number>();
+    for (let i = 0; i < this.count; i++) byCol.set(this.cols[i]!, i);
+    return [...byCol].sort((a, b) => a[0] - b[0]).map(([, i]) => i);
+  }
 }
 
-interface SharedFormula {
+export interface SharedFormula {
   formula: string;
+  row: number;
+  col: number;
+}
+
+/** A cell that uses a shared formula which its own text does not define. */
+export interface SharedFormulaUse {
+  id: string;
   row: number;
   col: number;
 }
@@ -45,21 +80,16 @@ function columnAt(xml: string, start: number, end: number): number {
   return col - 1;
 }
 
-/** Excel writes cells in column order; some generators do not. The last cell at a position wins. */
-function inColumnOrder(cells: ParsedCell[]): ParsedCell[] {
-  if (cells.every((c, i) => i === 0 || c.col > cells[i - 1]!.col)) return cells;
-  return [...new Map(cells.map((c) => [c.col, c])).values()].sort((a, b) => a.col - b.col);
-}
-
 /** Writes the cells of one worksheet part straight into a packed grid, one row at a time. */
 export class SheetHandler implements XmlHandler {
-  private readonly grid: GridBuilder;
   private readonly merges: string[] = [];
-  private readonly shared = new Map<string, SharedFormula>();
+  readonly shared = new Map<string, SharedFormula>();
+  readonly unresolved: SharedFormulaUse[] = [];
+  hasUnorderedCells = false;
 
   private row = -1;
   private inRow = false;
-  private rowCells: ParsedCell[] = [];
+  private readonly rowCells = new RowCells();
 
   private inCell = false;
   private col = -1;
@@ -78,8 +108,16 @@ export class SheetHandler implements XmlHandler {
   constructor(
     private readonly name: string,
     private readonly context: WorkbookContext,
-  ) {
-    this.grid = new GridBuilder(context.formats, context.date1904);
+    private readonly grid: CellSink = new GridBuilder(context.formats, context.date1904),
+  ) {}
+
+  /** The last row read, with or without cells. Set it when something else read the rows before the next one. */
+  get lastRow(): number {
+    return this.row;
+  }
+
+  set lastRow(row: number) {
+    this.row = row;
   }
 
   open(name: string, tag: XmlTag): void {
@@ -144,24 +182,30 @@ export class SheetHandler implements XmlHandler {
     }
     this.inRow = true;
     this.col = -1;
-    this.rowCells = [];
+    this.rowCells.clear();
   }
 
   private closeRow(): void {
     this.inRow = false;
-    const cells = inColumnOrder(this.rowCells);
-    if (cells.length === 0) return;
+    const cells = this.rowCells;
+    if (cells.count === 0) return;
+    const order = cells.order();
+    const count = order?.length ?? cells.count;
+    if (order) this.hasUnorderedCells = true;
     if (this.row >= MAX_SHEET_ROWS) {
       throw new WorkbookParseError(`Sheet "${this.name}" exceeds the ${MAX_SHEET_ROWS.toLocaleString()}-row limit.`);
     }
     const { used } = this.context;
-    used.cells += cells.length;
+    used.cells += count;
     if (used.cells > MAX_WORKBOOK_CELLS) {
       throw new WorkbookParseError(`This workbook exceeds the ${MAX_WORKBOOK_CELLS.toLocaleString()}-cell browser safety limit.`);
     }
-    for (const c of cells) {
-      used.chars += Math.max(c.raw.length, c.formula.length);
-      this.grid.add(this.row, c.col, c.type, c.raw, c.formatId, c.formula);
+    for (let k = 0; k < count; k++) {
+      const i = order ? order[k]! : k;
+      const raw = cells.raws[i]!;
+      const formula = cells.formulas[i]!;
+      used.chars += Math.max(raw.length, formula.length);
+      this.grid.add(this.row, cells.cols[i]!, cells.types[i]!, raw, cells.formatIds[i]!, formula);
     }
     if (used.chars > MAX_WORKBOOK_CHARS) {
       throw new WorkbookParseError("This workbook contains more text than the browser can hold.");
@@ -198,7 +242,7 @@ export class SheetHandler implements XmlHandler {
     if (this.col >= MAX_SHEET_COLS) {
       throw new WorkbookParseError(`Sheet "${this.name}" exceeds the ${MAX_SHEET_COLS.toLocaleString()}-column limit.`);
     }
-    this.rowCells.push({ col: this.col, type: content.type, raw: content.raw, formatId: this.formatId, formula });
+    this.rowCells.add(this.col, content.type, content.raw, this.formatId, formula);
   }
 
   /** The cell's own formula, or the one it shares with an earlier cell, moved to this position. */
@@ -209,8 +253,11 @@ export class SheetHandler implements XmlHandler {
       if (id !== undefined) this.shared.set(id, { formula, row: this.row, col: this.col });
       return formula;
     }
-    const source = id === undefined ? undefined : this.shared.get(id);
-    return source ? shiftFormula(source.formula, this.row - source.row, this.col - source.col) : "";
+    if (id === undefined) return "";
+    const source = this.shared.get(id);
+    if (source) return shiftFormula(source.formula, this.row - source.row, this.col - source.col);
+    this.unresolved.push({ id, row: this.row, col: this.col });
+    return "";
   }
 
   /** Null when the cell holds only a style. */

@@ -34,6 +34,7 @@ const valueHashes = new WeakMap<PackedGrid, { folding: string; hashes: Int32Arra
 
 /** Per cell, a hash that equal values share. */
 function valueHashesOf(grid: PackedGrid, opts: NormalizeOptions): Int32Array {
+  if (!opts.ignoreCase && !opts.trimWhitespace && grid.valueHashes?.seed === HASH_SEED) return grid.valueHashes.hashes;
   const folding = `${opts.ignoreCase}:${opts.trimWhitespace}`;
   const cached = valueHashes.get(grid);
   if (cached?.folding === folding) return cached.hashes;

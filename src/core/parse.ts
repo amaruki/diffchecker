@@ -1,7 +1,10 @@
 import { GENERAL_FORMAT, type CellFormat } from "./format";
+import { HASH_SEED } from "./idTable";
 import { GridBuilder, type PackedSheet, type PackedWorkbook } from "./pack";
 import { WorkbookParseError } from "./xlsx/limits";
 import { SharedStringsHandler } from "./xlsx/sharedStrings";
+import { encodeSharedText } from "./xlsx/sharedText";
+import { inThisThread, parseSheetInBlocks, type BlockParsers, type OpenBlockParsers } from "./xlsx/sheetBlocks";
 import { SheetHandler, type WorkbookContext } from "./xlsx/sheet";
 import { StylesHandler } from "./xlsx/styles";
 import { attributes, XmlScanner, type XmlHandler } from "./xlsx/xml";
@@ -78,15 +81,29 @@ function emptySheet(name: string): PackedSheet {
   return { name, merges: [], grid: new GridBuilder().finish() };
 }
 
+async function parseSheet(pkg: XlsxPackage, part: string, name: string, context: WorkbookContext, parsers: BlockParsers | null): Promise<PackedSheet> {
+  if (parsers) {
+    try {
+      return await parseSheetInBlocks(pkg, part, name, context, parsers);
+    } catch {
+      // The part is irregular or damaged, or a thread stopped. Reading it as a whole below settles
+      // which, and throws the message for the user when the file is at fault.
+    }
+  }
+  return (await parsePart(pkg, part, new SheetHandler(name, context))).finish();
+}
+
 /**
  * Parse an .xlsx or .xlsm file. Sheets stream from the inflater into packed grids, because
  * a large sheet's XML exceeds V8's string limit and an object per cell exhausts the heap.
  * `onProgress` receives the share of the content read so far, from 0 to 1.
+ * `openParsers` can give large sheets more threads; by default, everything parses in this one.
  */
 export async function parseWorkbook(
   buffer: ArrayBuffer,
   fileName: string,
   onProgress: (fraction: number) => void = () => {},
+  openParsers: OpenBlockParsers = (workbook) => inThisThread({ ...workbook, hashSeed: HASH_SEED }),
 ): Promise<PackedWorkbook> {
   /** Unknown until the relationships name the parts to read. */
   let expected = Infinity;
@@ -117,11 +134,18 @@ export async function parseWorkbook(
     used: { cells: 0, rows: 0, chars: 0 },
   };
 
-  const parsed: PackedSheet[] = [];
-  for (const { name, relId } of sheets) {
-    const rel = relationships.find((r) => r.id === relId);
-    if (!rel) throw new WorkbookParseError(`The file is corrupted (sheet "${name}" has no content).`);
-    parsed.push(rel.kind === "worksheet" ? (await parsePart(pkg, rel.target, new SheetHandler(name, context))).finish() : emptySheet(name));
+  const largestSheet = sheetParts.reduce((max, part) => Math.max(max, pkg.sizeOf(part)), 0);
+  const text = encodeSharedText(context.strings);
+  const parsers = text && openParsers({ formats, text, date1904 }, largestSheet);
+  try {
+    const parsed: PackedSheet[] = [];
+    for (const { name, relId } of sheets) {
+      const rel = relationships.find((r) => r.id === relId);
+      if (!rel) throw new WorkbookParseError(`The file is corrupted (sheet "${name}" has no content).`);
+      parsed.push(rel.kind === "worksheet" ? await parseSheet(pkg, rel.target, name, context, parsers) : emptySheet(name));
+    }
+    return { fileName, sheets: parsed };
+  } finally {
+    parsers?.close();
   }
-  return { fileName, sheets: parsed };
 }

@@ -201,6 +201,8 @@ export class XlsxPackage {
   private readonly entries: Map<string, ZipEntry>;
   /** Bytes inflated so far across all parts: the declared sizes in the directory can be forged. */
   private inflated = 0;
+  /** Bytes inflated so far per part, so reading a part again does not count twice. */
+  private readonly inflatedOf = new Map<string, number>();
 
   /** `onInflated` receives the bytes inflated so far, across all parts. */
   constructor(
@@ -236,6 +238,14 @@ export class XlsxPackage {
   /** Decode a part as UTF-8 and pass it to `onText` piece by piece. */
   async readText(part: string, onText: (text: string) => void): Promise<void> {
     const decoder = new TextDecoder("utf-8");
+    await this.readBytes(part, (bytes) => onText(decoder.decode(bytes, { stream: true })));
+    onText(decoder.decode());
+  }
+
+  /** Pass a part to `onBytes` piece by piece. Waits for each call, so the caller controls the pace. */
+  async readBytes(part: string, onBytes: (bytes: Uint8Array) => void | Promise<void>): Promise<void> {
+    this.inflated -= this.inflatedOf.get(part) ?? 0;
+    this.inflatedOf.set(part, 0);
     const reader = this.open(part).getReader();
     let resumed = performance.now();
     for (;;) {
@@ -248,15 +258,15 @@ export class XlsxPackage {
       }
       if (result.done) break;
       this.inflated += result.value.length;
+      this.inflatedOf.set(part, this.inflatedOf.get(part)! + result.value.length);
       assertInflatedSize(this.inflated);
-      onText(decoder.decode(result.value, { stream: true }));
+      await onBytes(result.value);
       this.onInflated(this.inflated);
       if (performance.now() - resumed > YIELD_AFTER_MS) {
         await nextTask();
         resumed = performance.now();
       }
     }
-    onText(decoder.decode());
   }
 
   private open(part: string): ReadableStream<Uint8Array> {

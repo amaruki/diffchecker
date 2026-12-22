@@ -120,13 +120,16 @@ function tagEnd(xml: string, start: number): number {
 /** Streaming XML tokenizer: `push` chunks in order, then call `end` once. */
 export class XmlScanner {
   private pending = "";
-  private depth = 0;
-  private sawRoot = false;
+  private sawRoot: boolean;
 
   constructor(
     private readonly part: string,
     private readonly handler: XmlHandler,
-  ) {}
+    /** Elements that are already open, when the text starts inside the document. */
+    private depth = 0,
+  ) {
+    this.sawRoot = depth > 0;
+  }
 
   push(chunk: string): void {
     const xml = this.pending + chunk;
@@ -172,8 +175,14 @@ export class XmlScanner {
     if (this.pending.length > MAX_PENDING_CHARS) this.fail("a value is too long");
   }
 
-  end(): void {
-    if (!this.sawRoot || this.depth !== 0 || this.pending.includes("<")) this.fail("incomplete XML");
+  /** True when the text so far ends inside a tag, comment or CDATA section. */
+  get isInToken(): boolean {
+    return this.pending.includes("<");
+  }
+
+  /** `openElements` is the number that must still be open, when the text ends inside the document. */
+  end(openElements = 0): void {
+    if (!this.sawRoot || this.depth !== openElements || this.pending.includes("<")) this.fail("incomplete XML");
   }
 
   private fail(reason: string): never {
