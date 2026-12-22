@@ -6,9 +6,9 @@
 import { diffWorkbooks } from "../core/diffWorkbook";
 import { filterRows } from "../core/filterRows";
 import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables, type PackedGrid, type PackedWorkbook } from "../core/pack";
-import { parseWorkbook } from "../core/parse";
 import { searchGrid } from "../core/searchGrid";
-import { WorkbookParseError } from "../core/xlsx/limits";
+import { messageOf, parseFile } from "./parseFile";
+import { parseFileInHelper, suitsHelper } from "./parseHelper";
 import type { QueryResponse, Side, WorkerRequest, WorkerResponse } from "./protocol";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -18,25 +18,28 @@ function reply(msg: WorkerResponse | QueryResponse, transfer: Transferable[] = [
   scope.postMessage(msg, transfer);
 }
 
-function messageOf(err: unknown): string {
-  if (err instanceof WorkbookParseError) return err.message;
-  return `Unexpected error: ${err instanceof Error ? err.message : String(err)}`;
+type LoadRequest = Extract<WorkerRequest, { type: "load" }>;
+
+const reportPercent = ({ id, side }: LoadRequest) => (percent: number) => reply({ type: "load-progress", id, side, percent });
+
+/** Loads that have arrived and are not finished. */
+let openLoads = 0;
+
+/** Start parsing now on a second thread when another file occupies this one. Null when the file must wait its turn. */
+function parseAhead(req: LoadRequest): Promise<PackedWorkbook> | null {
+  if (openLoads === 0 || !suitsHelper(req)) return null;
+  const parsing = parseFileInHelper({ fileName: req.fileName, buffer: req.buffer }, reportPercent(req));
+  // handleLoad reports a failure when the queue reaches it; until then the rejection would count as unhandled.
+  parsing.catch(() => {});
+  return parsing;
 }
 
-async function handleLoad(req: Extract<WorkerRequest, { type: "load" }>): Promise<void> {
-  const started = performance.now();
+async function handleLoad(req: LoadRequest, ahead: Promise<PackedWorkbook> | null, arrived: number): Promise<void> {
+  const started = ahead ? arrived : performance.now();
   // Release the replaced workbook first, so a large file never shares memory with its predecessor.
   delete books[req.side];
-  let reported = -1;
-  const report = (fraction: number): void => {
-    const percent = Math.floor(fraction * 100);
-    if (percent === reported) return;
-    reported = percent;
-    reply({ type: "load-progress", id: req.id, side: req.side, percent });
-  };
   try {
-    report(0);
-    const wb = await parseWorkbook(req.buffer, req.fileName, report);
+    const wb = await (ahead ?? parseFile({ fileName: req.fileName, buffer: req.buffer }, reportPercent(req)));
     books[req.side] = wb;
     const copy = copyWorkbook(wb);
     reply(
@@ -97,11 +100,9 @@ function handleSwap(): void {
   if (!books.modified) delete books.modified;
 }
 
-async function handle(req: WorkerRequest): Promise<void> {
+/** Every request except "load", which has its own steps on arrival. */
+function handle(req: Exclude<WorkerRequest, LoadRequest>): void {
   switch (req.type) {
-    case "load":
-      await handleLoad(req);
-      break;
     case "clear":
       delete books[req.side];
       break;
@@ -122,11 +123,22 @@ async function handle(req: WorkerRequest): Promise<void> {
 
 /**
  * Parsing is asynchronous, so requests queue: "clear", "swap" and "diff" rely on every earlier
- * load being finished, and parsing one file at a time halves the peak memory of a large pair.
+ * load being finished. A file parsed ahead on the second thread still takes effect in this order.
  */
 let queue: Promise<void> = Promise.resolve();
 
-scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
+function enqueue(task: () => void | Promise<void>): void {
   // A rejected promise does not reach the main thread's `onerror`; reportError does.
-  queue = queue.then(() => handle(event.data)).catch(reportError);
+  queue = queue.then(task).catch(reportError);
+}
+
+scope.onmessage = ({ data: req }: MessageEvent<WorkerRequest>) => {
+  if (req.type !== "load") {
+    enqueue(() => handle(req));
+    return;
+  }
+  const arrived = performance.now();
+  const ahead = parseAhead(req);
+  openLoads++;
+  enqueue(() => handleLoad(req, ahead, arrived).finally(() => openLoads--));
 };
