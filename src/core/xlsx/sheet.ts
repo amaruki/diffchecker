@@ -2,7 +2,7 @@ import { utils } from "xlsx";
 import { parseIsoDate, serialToMs, type CellFormat } from "../format";
 import { GridBuilder, type CellSink, type PackedSheet, type StoredType } from "../pack";
 import { MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_WORKBOOK_CELLS, MAX_WORKBOOK_CHARS, MAX_WORKBOOK_ROWS, WorkbookParseError } from "./limits";
-import { shiftFormula } from "./sharedFormula";
+import { SharedFormulas } from "./sharedFormula";
 import { attribute, eachAttribute, type XmlHandler, type XmlTag } from "./xml";
 
 /** Workbook-level data that every sheet reads. */
@@ -54,19 +54,6 @@ class RowCells {
   }
 }
 
-export interface SharedFormula {
-  formula: string;
-  row: number;
-  col: number;
-}
-
-/** A cell that uses a shared formula which its own text does not define. */
-export interface SharedFormulaUse {
-  id: string;
-  row: number;
-  col: number;
-}
-
 const FUTURE_FUNCTION_PREFIX = /_xlfn\./g;
 
 /** 0-based column of the cell reference at `start`, such as "AB12"; -1 when it has no column letters. */
@@ -83,8 +70,6 @@ function columnAt(xml: string, start: number, end: number): number {
 /** Writes the cells of one worksheet part straight into a packed grid, one row at a time. */
 export class SheetHandler implements XmlHandler {
   private readonly merges: string[] = [];
-  readonly shared = new Map<string, SharedFormula>();
-  readonly unresolved: SharedFormulaUse[] = [];
   hasUnorderedCells = false;
 
   private row = -1;
@@ -109,6 +94,7 @@ export class SheetHandler implements XmlHandler {
     private readonly name: string,
     private readonly context: WorkbookContext,
     private readonly grid: CellSink = new GridBuilder(context.formats, context.date1904),
+    private readonly shared = new SharedFormulas(),
   ) {}
 
   /** The last row read, with or without cells. Set it when something else read the rows before the next one. */
@@ -250,14 +236,13 @@ export class SheetHandler implements XmlHandler {
     const id = this.sharedId;
     if (this.formula !== "") {
       const formula = this.formula.replace(FUTURE_FUNCTION_PREFIX, "");
-      if (id !== undefined) this.shared.set(id, { formula, row: this.row, col: this.col });
+      if (id !== undefined) this.shared.define(id, { formula, row: this.row, col: this.col });
       return formula;
     }
     if (id === undefined) return "";
-    const source = this.shared.get(id);
-    if (source) return shiftFormula(source.formula, this.row - source.row, this.col - source.col);
-    this.unresolved.push({ id, row: this.row, col: this.col });
-    return "";
+    const shared = this.shared.at(id, this.row, this.col);
+    if (shared === undefined) this.shared.unresolved.push({ id, row: this.row, col: this.col });
+    return shared ?? "";
   }
 
   /** Null when the cell holds only a style. */

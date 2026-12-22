@@ -3,8 +3,8 @@ import type { CellFormat } from "../format";
 import { MAX_WORKBOOK_CELLS, MAX_WORKBOOK_CHARS, MAX_WORKBOOK_ROWS } from "./limits";
 import { RowContext, RowReader } from "./rowReader";
 import { decodeSharedText, type SharedText } from "./sharedText";
-import { shiftFormula } from "./sharedFormula";
-import { SheetHandler, type SharedFormula, type SharedFormulaUse, type WorkbookContext } from "./sheet";
+import { movableFormula, SharedFormulas, type FormulaAt, type SharedFormula, type SharedFormulaUse } from "./sharedFormula";
+import { SheetHandler, type WorkbookContext } from "./sheet";
 import { XmlScanner } from "./xml";
 import type { XlsxPackage } from "./zip";
 
@@ -76,7 +76,8 @@ export function createBlockParser({ text, formats, date1904, hashSeed }: BlockCo
     const firstRow = isFirst ? 0 : Number(FIRST_ROW.exec(decoder.decode(bytes.subarray(0, ROW_TAG_BYTES)))?.[1]) - 1;
     if (!(firstRow >= 0)) throw new Error("The block does not start with a numbered row.");
 
-    const reader = new RowReader(bytes, rows, firstRow);
+    const shared = new SharedFormulas();
+    const reader = new RowReader(bytes, rows, firstRow, shared);
     const context: WorkbookContext = {
       get strings() {
         return (strings ??= decodeSharedText(text));
@@ -85,7 +86,7 @@ export function createBlockParser({ text, formats, date1904, hashSeed }: BlockCo
       date1904,
       used: { cells: 0, rows: 0, chars: 0 },
     };
-    const handler = new SheetHandler("", context, reader);
+    const handler = new SheetHandler("", context, reader, shared);
     const scanner = new XmlScanner("block", handler, isFirst ? 0 : ROW_DEPTH);
     let at = isFirst ? nextRowTag(bytes, 0) : 0;
     if (at > 0) scanner.push(decoder.decode(bytes.subarray(0, at)));
@@ -105,9 +106,9 @@ export function createBlockParser({ text, formats, date1904, hashSeed }: BlockCo
       at = next;
     }
     scanner.end(isLast ? 0 : ROW_DEPTH);
-    const { unresolved, shared } = handler;
+    const { defined, unresolved } = shared;
     if (unresolved.length > 0 && handler.hasUnorderedCells) throw new Error("Cells out of order use a formula from an earlier block.");
-    return { bytes, firstRow, lastRow: reader.lastRow, sheet: handler.finish(), shared, unresolved };
+    return { bytes, firstRow, lastRow: reader.lastRow, sheet: handler.finish(), shared: defined, unresolved };
   };
 }
 
@@ -185,19 +186,19 @@ async function readBlocks(pkg: XlsxPackage, part: string, parsers: BlockParsers)
 
 /** Gives cells the shared formulas that earlier blocks define. */
 function resolveFormulas(blocks: readonly ParsedBlock[]): void {
-  const shared = new Map<string, SharedFormula>();
+  const shared = new Map<string, FormulaAt>();
   for (const { firstRow, sheet, unresolved, shared: own } of blocks) {
     const formulas = new Map<number, string>();
     for (const { id, row, col } of unresolved) {
-      const source = shared.get(id);
-      if (!source) continue;
+      const formulaAt = shared.get(id);
+      if (!formulaAt) continue;
       const cell = cellIndex(sheet.grid, row - firstRow, col);
       // A formula that was never calculated: the block left the cell out, because it saw no formula.
       if (cell < 0) throw new Error("A cell without a value uses a formula from an earlier block.");
-      formulas.set(cell, shiftFormula(source.formula, row - source.row, col - source.col));
+      formulas.set(cell, formulaAt(row, col));
     }
     if (formulas.size > 0) sheet.grid = withFormulas(sheet.grid, formulas);
-    for (const [id, formula] of own) shared.set(id, formula);
+    for (const [id, formula] of own) shared.set(id, movableFormula(formula));
   }
 }
 
