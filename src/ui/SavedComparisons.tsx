@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { BookmarkPlusIcon, CheckIcon, ChevronDownIcon, HistoryIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ChevronDownIcon, HistoryIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   deleteSavedComparison,
@@ -11,7 +11,7 @@ import {
   type ComparisonSnapshot,
   type SavedComparison,
 } from "../state/savedComparisons";
-import { errorBanner, panel } from "./styles";
+import { errorBanner } from "./styles";
 
 interface UseSavedComparisonsOptions {
   mode: ComparisonSnapshot["mode"];
@@ -82,20 +82,16 @@ function HistoryEntry({
         {entry.savedAt ? (
           <>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {workbook && (
-                <Badge tone={entry.kind === "result" ? "accent" : "neutral"}>
-                  {entry.kind === "result" ? "Result only" : "With workbooks"}
-                </Badge>
-              )}
+              {workbook && <Badge tone="neutral">{entry.kind === "result" ? "Result only" : "With workbooks"}</Badge>}
               <time dateTime={date.toISOString()} className="tabular-nums">
                 {date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
               </time>
             </div>
-            <dl id={labelId} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-xs">
+            <dl id={labelId} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-[13px]">
               <dt className="text-muted-foreground">Original</dt>
-              <dd className="font-mono text-foreground wrap-anywhere">{entry.originalName}</dd>
+              <dd className="text-foreground wrap-anywhere">{entry.originalName}</dd>
               <dt className="text-muted-foreground">Modified</dt>
-              <dd className="font-mono text-foreground wrap-anywhere">{entry.modifiedName}</dd>
+              <dd className="text-foreground wrap-anywhere">{entry.modifiedName}</dd>
             </dl>
           </>
         ) : (
@@ -144,14 +140,11 @@ function StorageNotice({ notice, onDismiss }: { notice: Notice; onDismiss?: () =
       className={
         notice.error
           ? `${errorBanner} items-center justify-between`
-          : "flex items-center justify-between gap-2 rounded-md border border-add/25 bg-add-tint px-3 py-1.5 text-xs text-add"
+          : "flex items-center justify-between gap-2 bg-add-tint px-3 py-1 text-[13px] text-add"
       }
       role={notice.error ? "alert" : "status"}
     >
-      <span className="flex items-center gap-1.5">
-        {!notice.error && <CheckIcon className="size-3.5 shrink-0" aria-hidden />}
-        {notice.message}
-      </span>
+      <span className="min-w-0 wrap-anywhere">{notice.message}</span>
       {onDismiss && (
         <button
           type="button"
@@ -343,22 +336,21 @@ export function useSavedComparisons({
       <div className="inline-flex min-w-0 items-stretch">
         {showSave && (
           <Button
-            className={showSourceOption ? "rounded-r-none border-r-0" : undefined}
-            variant="outline"
+            className={showSourceOption ? "rounded-r-none pr-1.5" : undefined}
+            variant="ghost"
             size="sm"
             onClick={() => void save("saving", capture)}
             disabled={operation !== null}
           >
-            <BookmarkPlusIcon aria-hidden />
             {operation?.kind === "saving" ? "Saving…" : saveLabel}
           </Button>
         )}
         {showSourceOption && (
           <Button
             ref={saveOptionsBtnRef}
-            variant="outline"
+            variant="ghost"
             size={showSave ? "icon" : "sm"}
-            className={showSave ? "h-auto rounded-l-none" : undefined}
+            className={showSave ? "h-auto w-6 rounded-l-none" : undefined}
             aria-expanded={optionsOpen}
             aria-controls={optionsPanelId}
             aria-label="Save options"
@@ -378,16 +370,15 @@ export function useSavedComparisons({
 
   const historyButton = (
     <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={openHistory}>
-      <HistoryIcon aria-hidden />
-      <span>Saved</span>
+      <HistoryIcon aria-hidden /> Saved
     </Button>
   );
 
   const toolbarSubrow =
     optionsOpen || toolbarNotice || operation?.kind === "saving-sources" ? (
-      <div className="mt-2 flex flex-col gap-2 border-t border-border pt-2">
+      <div className="flex flex-col border-b border-border">
         {optionsOpen && showSourceOption && (
-          <div id={optionsPanelId} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-0.5">
+          <div id={optionsPanelId} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-surface-subtle px-3 py-2">
             <Button variant="outline" size="xs" disabled={!!operation} onClick={() => void save("saving-sources", captureSources)}>
               Save with source workbooks
             </Button>
@@ -395,7 +386,7 @@ export function useSavedComparisons({
           </div>
         )}
         {operation?.kind === "saving-sources" && (
-          <p className="px-0.5 text-xs text-muted-foreground" role="status">
+          <p className="px-3 py-2 text-xs text-muted-foreground" role="status">
             Saving source workbooks…
           </p>
         )}
@@ -407,7 +398,7 @@ export function useSavedComparisons({
     <dialog
       ref={dialog}
       aria-labelledby={titleId}
-      className={`${panel} fixed inset-x-0 top-auto bottom-0 m-0 w-full max-w-none rounded-b-none p-0 text-foreground shadow-lg backdrop:bg-black/45 backdrop:backdrop-blur-[2px] sm:inset-auto sm:top-1/2 sm:left-1/2 sm:w-[min(36rem,calc(100vw-2rem))] sm:-translate-1/2 sm:rounded-xl`}
+      className="min-w-0 rounded-lg border border-border-strong bg-popover fixed inset-x-0 top-auto bottom-0 m-0 w-full max-w-none rounded-b-none p-0 text-foreground shadow-lg backdrop:bg-black/45 sm:inset-auto sm:top-1/2 sm:left-1/2 sm:w-[min(36rem,calc(100vw-2rem))] sm:-translate-1/2 sm:rounded-lg"
       onClose={() => {
         openTokenRef.current++;
         setExpanded(false);
@@ -425,10 +416,9 @@ export function useSavedComparisons({
       <div className="flex max-h-[82dvh] flex-col">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2">
-            <h2 id={titleId} className="text-sm font-semibold text-foreground">
+            <h2 id={titleId} className="text-base font-semibold text-foreground">
               Saved comparisons
             </h2>
-            {entries && entries.length > 0 && <Badge tone="neutral">{entries.length}</Badge>}
           </div>
           <Button ref={closeButton} variant="ghost" size="icon-xs" aria-label="Close saved comparisons" onClick={() => dialog.current?.close()}>
             <XIcon aria-hidden />
@@ -459,8 +449,7 @@ export function useSavedComparisons({
             </ul>
           ) : (
             !dialogNotice?.error && (
-              <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center" role="status">
-                <HistoryIcon className="size-5 text-muted-foreground/60" aria-hidden />
+              <div className="flex flex-col gap-1 py-5" role="status">
                 <p className="text-sm font-medium text-foreground">{entries ? "No saved comparisons yet" : "Loading saved comparisons…"}</p>
                 {entries && <p className="max-w-xs text-xs text-muted-foreground">Saved results stay locally in this browser for quick reference.</p>}
               </div>

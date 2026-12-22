@@ -164,4 +164,4 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture n
 - **Code of Conduct:** Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Security:** See [SECURITY.md](SECURITY.md) for vulnerability reporting and hardening details.
 - **Changelog:** See [CHANGELOG.md](CHANGELOG.md).
-- **License:** Licensed under the [MIT License](LICENSE). Bundled fonts (**Inter** and **JetBrains Mono** in [`public/fonts/`](public/fonts)) are licensed under the SIL Open Font License 1.1.
+- **License:** Licensed under the [MIT License](LICENSE). Bundled fonts (**IBM Plex Sans** and **JetBrains Mono** in [`public/fonts/`](public/fonts)) are licensed under the SIL Open Font License 1.1.

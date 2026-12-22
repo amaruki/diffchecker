@@ -12,10 +12,10 @@ export function PopoverTrigger(props: PopoverPrimitive.Trigger.Props) {
 export function PopoverContent({ className, ...props }: PopoverPrimitive.Popup.Props) {
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner align="end" sideOffset={6} collisionPadding={8} className="z-50">
+      <PopoverPrimitive.Positioner align="end" sideOffset={2} collisionPadding={8} className="z-50">
         <PopoverPrimitive.Popup
           data-slot="popover-content"
-          className={cn("max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-card text-foreground shadow-lg outline-none", className)}
+          className={cn("max-w-[calc(100vw-1rem)] rounded-md border border-border-strong bg-popover text-foreground shadow-md outline-none", className)}
           {...props}
         />
       </PopoverPrimitive.Positioner>
@@ -24,5 +24,5 @@ export function PopoverContent({ className, ...props }: PopoverPrimitive.Popup.P
 }
 
 export function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
-  return <PopoverPrimitive.Title data-slot="popover-title" className={cn("text-[13px] font-medium", className)} {...props} />;
+  return <PopoverPrimitive.Title data-slot="popover-title" className={cn("text-[13px] font-semibold", className)} {...props} />;
 }
