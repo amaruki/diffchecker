@@ -1,6 +1,7 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LockKeyholeIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Changelog } from "./ui/Changelog";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { SpreadsheetMode } from "./SpreadsheetMode";
 import { TextMode } from "./ui/text/TextMode";
@@ -50,7 +51,7 @@ export function App() {
       }}
       className="flex min-h-dvh flex-col min-[901px]:[@media(min-height:720px)]:h-dvh"
     >
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b sm:gap-x-6 border-border bg-card px-4 sm:px-6">
+      <header className="grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-2 border-b border-border bg-card px-4 sm:px-6 min-[900px]:flex min-[900px]:gap-x-6">
         <span className="flex items-center gap-2 text-base font-semibold tracking-tight">
           <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none">
             <rect width="24" height="24" rx="5" fill="#181a1f" />
@@ -60,7 +61,7 @@ export function App() {
           Diffcheck
         </span>
 
-        <TabsList className="max-[699px]:order-last max-[699px]:basis-full" aria-label="Comparison type">
+        <TabsList className="max-[900px]:col-start-1 max-[900px]:col-end-3 max-[900px]:row-start-2 max-[900px]:justify-self-start" aria-label="Comparison type">
           {MODES.map((m) => (
             <TabsTrigger key={m.id} value={m.id}>
               {m.label}
@@ -68,7 +69,8 @@ export function App() {
           ))}
         </TabsList>
 
-        <div className="ml-auto flex min-h-11 min-w-0 items-center gap-3">
+        <Changelog />
+        <div className="ml-auto flex min-h-11 min-w-0 items-center gap-3 max-[900px]:col-start-2 max-[900px]:row-start-1 min-[900px]:ml-0">
           <p className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground" title="Files stay in your browser">
             <LockKeyholeIcon className="size-3.5 max-[359px]:hidden" aria-hidden />
             <span className="max-sm:hidden">Files stay in your browser</span>

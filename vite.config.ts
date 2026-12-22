@@ -64,6 +64,7 @@ function productionCspPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), productionCspPlugin()],
+  define: { "import.meta.env.VITE_RELEASE_TAG": JSON.stringify(process.env.RELEASE_TAG ?? "") },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   worker: { format: "es" },
   build: {

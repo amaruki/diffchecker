@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Changelog:** Select the version in the header to see what changed in this build and earlier releases.
 - **Editing in the text comparison:** **Edit**, or a double-click on a line, turns that pane into an editor at the same line, with line numbers and live change colors. The other pane follows the cursor, and `Escape` closes the editor. It replaces the separate input boxes above the result.
 - **Format:** Replaces JSON source with the formatted text of the comparison while you edit it.
 - **Reading progress:** The file row shows how much of a workbook has been read, and which file waits for the other one.

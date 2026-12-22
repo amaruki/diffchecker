@@ -51,7 +51,7 @@ export function DropOverlay({ enabled, names, onFiles }: DropOverlayProps) {
       setOver(null);
     };
     const onEnter = (e: globalThis.DragEvent) => {
-      if (!hasFiles(e)) return;
+      if (!hasFiles(e) || document.querySelector("dialog[open]")) return;
       depthRef.current++;
       setDragCount(fileItemCount(e.dataTransfer));
     };
