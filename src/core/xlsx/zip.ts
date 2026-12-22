@@ -16,6 +16,8 @@ const INFLATE_SLICE = 64 * 1024;
 interface ZipEntry {
   method: number;
   compressedSize: number;
+  /** As declared by the file, which can be wrong. */
+  uncompressedSize: number;
   headerOffset: number;
 }
 
@@ -138,6 +140,7 @@ function readDirectory(bytes: Uint8Array): Map<string, ZipEntry> {
     entries.set(partKey(decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen))), {
       method: view.getUint16(pos + 10, true),
       compressedSize,
+      uncompressedSize,
       headerOffset,
     });
     pos = nextPos;
@@ -182,7 +185,11 @@ export class XlsxPackage {
   /** Bytes inflated so far across all parts: the declared sizes in the directory can be forged. */
   private inflated = 0;
 
-  constructor(private readonly bytes: Uint8Array<ArrayBuffer>) {
+  /** `onInflated` receives the bytes inflated so far, across all parts. */
+  constructor(
+    private readonly bytes: Uint8Array<ArrayBuffer>,
+    private readonly onInflated: (bytes: number) => void,
+  ) {
     if (bytes.length === 0) throw new WorkbookParseError("The file is empty.");
     if (bytes.length > MAX_WORKBOOK_BYTES) {
       throw new WorkbookParseError(
@@ -204,6 +211,11 @@ export class XlsxPackage {
     return this.entries.has(partKey(part));
   }
 
+  /** Declared size of a part when inflated; 0 when the package does not have it. */
+  sizeOf(part: string): number {
+    return this.entries.get(partKey(part))?.uncompressedSize ?? 0;
+  }
+
   /** Decode a part as UTF-8 and pass it to `onText` piece by piece. */
   async readText(part: string, onText: (text: string) => void): Promise<void> {
     const decoder = new TextDecoder("utf-8");
@@ -220,6 +232,7 @@ export class XlsxPackage {
       this.inflated += result.value.length;
       assertInflatedSize(this.inflated);
       onText(decoder.decode(result.value, { stream: true }));
+      this.onInflated(this.inflated);
     }
     onText(decoder.decode());
   }

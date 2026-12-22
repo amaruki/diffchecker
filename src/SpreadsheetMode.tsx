@@ -73,6 +73,9 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   useEffect(() => {
     const onResponse = (msg: WorkerResponse): void => {
       switch (msg.type) {
+        case "load-progress":
+          dispatch({ type: "PARSE_PROGRESS", side: msg.side, requestId: msg.id, percent: msg.percent });
+          break;
         case "loaded":
           dispatch({ type: "PARSE_SUCCEEDED", side: msg.side, requestId: msg.id, workbook: msg.workbook, parseMs: msg.parseMs });
           break;

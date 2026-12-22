@@ -27,6 +27,7 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 - **Set-aside rows are a comparison option.** `withoutRows` (`src/core/setAsideRows.ts`) moves the remaining rows up, so every matching mode pairs them again, and maps the result back to the row numbers of the file. They are stored per file and sheet name: they follow the file when the sides are swapped, and reset when that file is replaced.
 - **Search runs in the worker.** `searchGrid` scans the joined raw text once per side, then checks the displayed text only of cells whose number format can change it. The main thread turns the matching cell indexes into stops in display order.
 - **The filter only changes what is shown.** `filterRows` runs in the worker and returns one mark per row and side. The main thread combines the marks with the aligned rows, so the diff, its counts, and later changes to the options do not need a new filter run.
+- **Progress counts inflated bytes.** `parseWorkbook` divides the bytes inflated so far by the sizes the ZIP directory declares for the styles, strings, and sheets. The worker sends a message only when the whole percentage changes. The worker reads one file at a time, so `percent` is null for the file that waits.
 - **Hash-based row & line alignment.** Each row/line receives a normalized signature and a 53-bit hash (`cyrb53` in `src/core/hash.ts`). Alignment (`src/core/align.ts`) uses hash maps and a longest-increasing-subsequence (patience diff) pass rather than quadratic nested loops. Equal hashes are confirmed by comparing signatures, so hash collisions cannot hide differences.
 - **Virtualized panes.** `@tanstack/react-virtual` virtualizes rows and columns in both panes (`DiffGrid` and `TextPane`), keeping scroll interactions responsive on large files.
 
@@ -40,6 +41,7 @@ File slots (`Original` and `Modified` each have one). States: `empty`, `parsing`
 |---|---|---|---|---|
 | any | `FILE_SELECTED` | user | none | `parsing` |
 | any | `FILE_REJECTED` | app (extension check, read error) | none | `failed` |
+| `parsing` | `PARSE_PROGRESS` | worker | request id matches | `parsing`, with the new percentage |
 | `parsing` | `PARSE_SUCCEEDED` | worker | request id matches | `ready` |
 | `parsing` | `PARSE_FAILED` | worker | request id matches | `failed` |
 | `parsing`, `ready`, `failed` | `FILE_CLEARED` | user | none | `empty` |

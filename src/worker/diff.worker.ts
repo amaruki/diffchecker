@@ -27,8 +27,16 @@ async function handleLoad(req: Extract<WorkerRequest, { type: "load" }>): Promis
   const started = performance.now();
   // Release the replaced workbook first, so a large file never shares memory with its predecessor.
   delete books[req.side];
+  let reported = -1;
+  const report = (fraction: number): void => {
+    const percent = Math.floor(fraction * 100);
+    if (percent === reported) return;
+    reported = percent;
+    reply({ type: "load-progress", id: req.id, side: req.side, percent });
+  };
   try {
-    const wb = await parseWorkbook(req.buffer, req.fileName);
+    report(0);
+    const wb = await parseWorkbook(req.buffer, req.fileName, report);
     books[req.side] = wb;
     const copy = copyWorkbook(wb);
     reply(

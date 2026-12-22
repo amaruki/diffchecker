@@ -130,7 +130,7 @@ test("a part whose compressed data is damaged is rejected", async () => {
   const buffer = zip({ "[Content_Types].xml": "<Types/>", "a.xml": "<a>".padEnd(5_000, "text ") });
   const bytes = new Uint8Array(buffer);
   bytes.fill(0xff, 30 + "[Content_Types].xml".length + 12 + 30 + "a.xml".length, 30 + "[Content_Types].xml".length + 12 + 30 + "a.xml".length + 20);
-  await expect(new XlsxPackage(bytes).readText("a.xml", () => {})).rejects.toThrow(/corrupted/);
+  await expect(new XlsxPackage(bytes, () => {}).readText("a.xml", () => {})).rejects.toThrow(/corrupted/);
 });
 
 test("XML events do not depend on where the chunks split", () => {
@@ -174,4 +174,19 @@ test("generalText matches Excel's 11-character General format", () => {
   expect([0.1 + 0.2, 1234.5, 123456789.123, 1e21, 1e-10, -5].map((n) => generalText(n, String(n)))).toEqual([
     "0.3", "1234.5", "123456789.1", "1E+21", "1E-10", "-5",
   ]);
+});
+
+test("parseWorkbook reports rising progress that ends at 1, also when the declared size is wrong", async () => {
+  const sheet = rows(Array.from({ length: 20_000 }, (_, r) => `<row r="${r + 1}"><c r="A${r + 1}"><v>${(r * 7919) % 100_003}</v></c></row>`).join(""));
+  const seen: number[] = [];
+  await parseWorkbook(xlsx({ sheet }), "p.xlsx", (fraction) => seen.push(fraction));
+  expect(seen.length).toBeGreaterThan(2);
+  expect(seen).toEqual([...seen].sort((a, b) => a - b));
+  expect(seen.at(-1)).toBe(1);
+  expect(seen.some((f) => f > 0 && f < 1)).toBe(true);
+
+  const parts = { "[Content_Types].xml": "<Types/>", "xl/workbook.xml": '<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>', "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Type="${REL}/worksheet" Target="s.xml"/></Relationships>`, "xl/s.xml": sheet };
+  const forged: number[] = [];
+  await parseWorkbook(zip(parts, 1), "forged.xlsx", (fraction) => forged.push(fraction));
+  expect(forged.every((f) => f >= 0 && f <= 1)).toBe(true);
 });

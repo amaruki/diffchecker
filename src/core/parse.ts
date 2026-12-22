@@ -81,9 +81,16 @@ function emptySheet(name: string): PackedSheet {
 /**
  * Parse an .xlsx or .xlsm file. Sheets stream from the inflater into packed grids, because
  * a large sheet's XML exceeds V8's string limit and an object per cell exhausts the heap.
+ * `onProgress` receives the share of the content read so far, from 0 to 1.
  */
-export async function parseWorkbook(buffer: ArrayBuffer, fileName: string): Promise<PackedWorkbook> {
-  const pkg = new XlsxPackage(new Uint8Array(buffer));
+export async function parseWorkbook(
+  buffer: ArrayBuffer,
+  fileName: string,
+  onProgress: (fraction: number) => void = () => {},
+): Promise<PackedWorkbook> {
+  /** Unknown until the relationships name the parts to read. */
+  let expected = Infinity;
+  const pkg = new XlsxPackage(new Uint8Array(buffer), (inflated) => onProgress(Math.min(1, inflated / expected)));
   const workbookPart = pkg.has("_rels/.rels")
     ? ((await readRelationships(pkg, "")).find((r) => r.kind === "officeDocument")?.target ?? "xl/workbook.xml")
     : "xl/workbook.xml";
@@ -99,6 +106,8 @@ export async function parseWorkbook(buffer: ArrayBuffer, fileName: string): Prom
 
   const stylesPart = partOf("styles");
   const stringsPart = partOf("sharedStrings");
+  const sheetParts = relationships.filter((r) => r.kind === "worksheet").map((r) => r.target);
+  expected = [stylesPart, stringsPart, ...sheetParts].reduce((sum, part) => sum + (part ? pkg.sizeOf(part) : 0), 0);
   const formats: CellFormat[] = stylesPart ? (await parsePart(pkg, stylesPart, new StylesHandler())).formats : [];
   if (formats.length === 0) formats.push(GENERAL_FORMAT);
   const context: WorkbookContext = {
