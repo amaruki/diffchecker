@@ -1,10 +1,13 @@
 import type { PackedWorkbook } from "../core/pack";
 import { parseWorkbook } from "../core/parse";
 import { WorkbookParseError } from "../core/xlsx/limits";
+import { openBlockPool } from "./blockPool";
 
 export interface WorkbookFile {
   fileName: string;
   buffer: ArrayBuffer;
+  /** HASH_SEED of the thread that will compare the workbook. */
+  hashSeed: number;
 }
 
 /** Helper worker → diff worker. The request is the WorkbookFile itself. */
@@ -19,7 +22,7 @@ export function messageOf(err: unknown): string {
 }
 
 /** Parse in the current thread. Calls `onPercent` only when the whole percentage changes. */
-export function parseFile({ buffer, fileName }: WorkbookFile, onPercent: (percent: number) => void): Promise<PackedWorkbook> {
+export function parseFile({ buffer, fileName, hashSeed }: WorkbookFile, onPercent: (percent: number) => void): Promise<PackedWorkbook> {
   let reported = -1;
   const report = (fraction: number): void => {
     const percent = Math.floor(fraction * 100);
@@ -28,5 +31,5 @@ export function parseFile({ buffer, fileName }: WorkbookFile, onPercent: (percen
     onPercent(percent);
   };
   report(0);
-  return parseWorkbook(buffer, fileName, report);
+  return parseWorkbook(buffer, fileName, report, (workbook, largestPart) => openBlockPool({ ...workbook, hashSeed }, largestPart));
 }

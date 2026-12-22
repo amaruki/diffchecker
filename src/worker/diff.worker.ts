@@ -5,6 +5,7 @@
  */
 import { diffWorkbooks } from "../core/diffWorkbook";
 import { filterRows } from "../core/filterRows";
+import { HASH_SEED } from "../core/idTable";
 import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables, type PackedGrid, type PackedWorkbook } from "../core/pack";
 import { searchGrid } from "../core/searchGrid";
 import { messageOf, parseFile } from "./parseFile";
@@ -28,7 +29,7 @@ let openLoads = 0;
 /** Start parsing now on a second thread when another file occupies this one. Null when the file must wait its turn. */
 function parseAhead(req: LoadRequest): Promise<PackedWorkbook> | null {
   if (openLoads === 0 || !suitsHelper(req)) return null;
-  const parsing = parseFileInHelper({ fileName: req.fileName, buffer: req.buffer }, reportPercent(req));
+  const parsing = parseFileInHelper({ fileName: req.fileName, buffer: req.buffer, hashSeed: HASH_SEED }, reportPercent(req));
   // handleLoad reports a failure when the queue reaches it; until then the rejection would count as unhandled.
   parsing.catch(() => {});
   return parsing;
@@ -39,7 +40,7 @@ async function handleLoad(req: LoadRequest, ahead: Promise<PackedWorkbook> | nul
   // Release the replaced workbook first, so a large file never shares memory with its predecessor.
   delete books[req.side];
   try {
-    const wb = await (ahead ?? parseFile({ fileName: req.fileName, buffer: req.buffer }, reportPercent(req)));
+    const wb = await (ahead ?? parseFile({ fileName: req.fileName, buffer: req.buffer, hashSeed: HASH_SEED }, reportPercent(req)));
     books[req.side] = wb;
     const copy = copyWorkbook(wb);
     reply(
