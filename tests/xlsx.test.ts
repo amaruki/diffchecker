@@ -1,3 +1,5 @@
+import { hashValues } from "../src/core/valueHash";
+import { createBlockParser, type OpenBlockParsers } from "../src/core/xlsx/sheetBlocks";
 import { describe, expect, test } from "bun:test";
 import { deflateRawSync } from "node:zlib";
 import { generalText } from "../src/core/format";
@@ -168,6 +170,117 @@ test("attribute reads exact names only", () => {
 
 test("shiftFormula moves relative references only", () => {
   expect(shiftFormula("A1+$A1+A$1+$A$1+LOG10(B2)+Sheet1!C3+TAXES2024", 2, 1)).toBe("B3+$A3+B$1+$A$1+LOG10(C4)+Sheet1!D5+TAXES2024");
+});
+
+test("plain cells read the same as cells in any other form", async () => {
+  const numbers = ["0", "-0", "7", "-7", "007", "00", "1.50", "1.0", "0.5", "-12.25", ".5", "5.", "-", "1.2.3", "0.00001", "0.000001", "0.0000001", "0.00000012", "1e3", "1E-7", "123456789012345", "1234567890123456", "12345678901.2345", "0.1000000000000000055", "+5", " 5", "5 ", "1_0", "5&#48;", "1_x0030_"];
+  const cells = [
+    ...numbers.flatMap((v) => [`<c r="A1"><v>${v}</v></c>`, `<c r="B1" s="1"><v>${v}</v></c>`]),
+    '<c r="C1" t="b"><v>1</v></c>', '<c r="C1" t="b"><v>0</v></c>', '<c r="C1" t="b"><v>true</v></c>',
+    '<c r="C1" t="s"><v>1</v></c>', '<c r="C1" s="1" t="s"><v>0</v></c>', '<c r="C1" t="str"><v>a&amp;b</v></c>', '<c r="C1" t="e"><v>#N/A</v></c>',
+    '<c><v>4</v></c>', "<c r='D1'><v>4</v></c>", '<c r="D1" cm="1"><v>4</v></c>', '<c r="D1" s="1"/>', '<c r="D1"><v></v></c>', '<c r="D1" t="n"><f>A1+1</f><v>4</v></c>',
+    '<c r="E1" t="str"><f>A1&amp;"x"</f><v>4x</v></c>', '<c r="E1" t="str"><f>B1</f><v>text</v></c>', '<c r="E1"><f>_xlfn.X(A1)</f><v>4</v></c>', '<c r="E1"><f>B1</f></c>', '<c r="E1" t="str"><f></f><v></v></c>',
+    '<c r="F1" t="inlineStr"><is><t>plain</t></is></c>', '<c r="F1" t="inlineStr"><is><t>é_x000D_</t></is></c>', '<c r="F1" t="inlineStr"><is><r><t>a</t></r><r><t>b</t></r></is></c>', '<c r="A1"><v>1</v></c>', '<c r="AAA1"><v>1</v></c>', '<c r="G1" t="s"><v>2</v></c>',
+  ];
+  // Two cells per row also cover a cell without a reference, and cells out of column order.
+  const sheetOf = (xml: string[]) => rows(xml.map((c, i) => `<row r="${i + 1}"><c r="B${i + 1}"><v>9</v></c>${c}</row>`).join(""));
+  const parts = {
+    formats: '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs>',
+    strings: ["<si><t>zero</t></si>", "<si><t>one</t></si>", "<si><t>\uFEFFé€😀</t></si>"],
+  };
+  const gridOf = async (xml: string[]) => (await parseWorkbook(xlsx({ sheet: sheetOf(xml), ...parts }), "c.xlsx")).sheets[0]!.grid;
+  const grid = await gridOf(cells);
+  // A space inside the tag is the same XML, but not the plain form.
+  expect(grid).toEqual(await gridOf(cells.map((c) => c.replace("</c>", "</c >").replace("/>", " />"))));
+  expect(grid.valueHashes!.hashes).toEqual(hashValues(grid, { ignoreCase: false, trimWhitespace: false }, grid.valueHashes!.seed));
+});
+
+describe("parsing in blocks", () => {
+  /** Runs the block parsers in this thread, with blocks of a few rows. */
+  const inBlocks = (log: string[]): OpenBlockParsers => (workbook) => {
+    const parse = createBlockParser({ ...workbook, hashSeed: 1 });
+    return {
+    parallel: 3,
+    blockBytes: 128 * 1024,
+    parse: async (block) => {
+      try {
+        const parsed = parse(block);
+        log.push("parsed");
+        return parsed;
+      } catch (err) {
+        log.push("failed");
+        throw err;
+      }
+    },
+    close: () => log.push("closed"),
+    };
+  };
+  /** Every sheet goes through the XML tokenizer. */
+  const asWhole: OpenBlockParsers = () => ({ parallel: 1, blockBytes: 128 * 1024, parse: () => Promise.reject(new Error("no blocks")), close() {} });
+  const COUNT = 9000;
+  const gridRows = (cellsOf: (r: number) => string, rowTag = (r: number) => `<row r="${r}">`) =>
+    Array.from({ length: COUNT }, (_, i) => `${rowTag(i + 1)}${cellsOf(i + 1)}</row>`).join("");
+  const plain = (r: number) => `<c r="A${r}"><v>${r}</v></c><c r="C${r}" t="s"><v>${r % 2}</v></c><c r="D${r}" t="inlineStr"><is><t>é€😀 ${r}</t></is></c>`;
+  const shared = (r: number) => `<c r="B${r}"><f t="shared" si="0"${r === 2 ? ` ref="B2:B${COUNT}">A2*2` : ">"}</f><v>${r * 2}</v></c>`;
+
+  const compare = async (sheet: string) => {
+    const file = () => xlsx({ sheet, strings: ["<si><t>zero</t></si>", "<si><t>one</t></si>"], formats: '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs>' });
+    const log: string[] = [];
+    const settle = (p: Promise<PackedWorkbook>) => p.then((wb) => ({ wb }), (err: Error) => ({ error: err.message }));
+    const whole = await settle(parseWorkbook(file(), "w.xlsx", () => {}, asWhole));
+    const blocks = await settle(parseWorkbook(file(), "w.xlsx", () => {}, inBlocks(log)));
+    const hashes: Array<Int32Array | undefined> = [];
+    if ("wb" in blocks) {
+      for (const { grid } of blocks.wb.sheets) {
+        hashes.push(grid.valueHashes?.hashes);
+        if (grid.valueHashes) expect(grid.valueHashes.hashes).toEqual(hashValues(grid, { ignoreCase: false, trimWhitespace: false }, 1));
+        delete grid.valueHashes;
+      }
+    }
+    expect(blocks).toEqual(whole);
+    expect(log.at(-1)).toBe("closed");
+    return { usedBlocks: hashes[0] !== undefined, blockCount: log.filter((l) => l === "parsed").length, whole };
+  };
+
+  test("gives the same grid as parsing the sheet as a whole", async () => {
+    const merges = '</sheetData><mergeCells><mergeCell ref="A5:B6"/><mergeCell ref="A1:B2"/></mergeCells></worksheet>';
+    const sheets = [
+      rows(gridRows(plain)),
+      `<worksheet><cols><col min="1"/></cols><sheetData>${gridRows((r) => plain(r).replace('"/>', '" />'))}${merges}`,
+      // Shared formulas that cross every block, and an id that a later block defines again.
+      rows(gridRows((r) => (r === 1 ? "" : shared(r)))),
+      rows(gridRows((r) => (r === 6000 ? `<c r="B6000"><f t="shared" si="0" ref="B6000:B9000">A6000*9</f><v>1</v></c>` : r === 1 ? "" : shared(r)))),
+      rows(gridRows((r) => `<c r="B${r}"><f t="shared" si="7"/><v>1</v></c>`)),
+      rows(`\n  ${gridRows(plain).replaceAll("</row>", "</row>\r\n  ")}`),
+      // Gaps, empty rows at the end, and rows with other attributes.
+      rows(gridRows((r) => (r > 8000 || r % 3 === 0 ? "" : plain(r * 5)), (r) => `<row spans="1:4" r="${r * 5}" ht="15">`)),
+    ];
+    for (const sheet of sheets) {
+      const { usedBlocks, blockCount } = await compare(sheet);
+      expect(usedBlocks).toBe(true);
+      expect(blockCount).toBeGreaterThan(1);
+    }
+  });
+
+  test("reads an irregular or damaged sheet as a whole", async () => {
+    const sheets = [
+      rows(gridRows(plain, () => "<row>")),
+      rows(gridRows((r) => (r === 100 ? '<c r="A100" t="inlineStr"><is><t>_xD83D_</t></is></c>' : plain(r)))),
+      rows(gridRows((r) => plain(r) + (r === 100 ? `<!-- ${'<row r="3">'.repeat(40_000)} -->` : ""))),
+      rows(gridRows((r) => (r === 1 ? "" : shared(r).replace(/<v>.*<\/v>/, "")))),
+      rows(gridRows(plain, (r) => `<row r="${r === 7000 ? 5 : r}">`)),
+      rows(gridRows((r) => (r === 7000 ? '<c r="A7000" t="s"><v>99</v></c>' : plain(r)))),
+      rows(gridRows(plain)).replace("</sheetData></worksheet>", ""),
+      `<x:worksheet><x:sheetData>${gridRows(plain).replaceAll("<row", "<x:row").replaceAll("</row", "</x:row")}</x:sheetData></x:worksheet>`,
+    ];
+    const errors: boolean[] = [];
+    for (const sheet of sheets) {
+      const { usedBlocks, whole } = await compare(sheet);
+      expect(usedBlocks).toBe(false);
+      errors.push("error" in whole);
+    }
+    expect(errors).toEqual([false, false, false, false, true, true, true, false]);
+  });
 });
 
 test("generalText matches Excel's 11-character General format", () => {

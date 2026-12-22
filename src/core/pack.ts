@@ -32,6 +32,8 @@ export interface PackedGrid {
   /** Empty slice = no formula. */
   formulaEnd: Int32Array;
   formula: string;
+  /** Hash of each cell's exact value, when the parser already computed it. Valid only with the same seed. */
+  valueHashes?: { seed: number; hashes: Int32Array };
 }
 
 export interface PackedSheet {
@@ -103,8 +105,14 @@ class TextColumn {
   }
 }
 
+/** Receives the cells of a sheet in ascending (row, col) order. `formula` is "" for a constant cell. */
+export interface CellSink {
+  add(row: number, col: number, type: StoredType, raw: string, formatId: number, formula: string): void;
+  finish(): PackedGrid;
+}
+
 /** Builds a PackedGrid cell by cell, so a parser never holds an object per cell. */
-export class GridBuilder {
+export class GridBuilder implements CellSink {
   private readonly rowPtr = new Int32List();
   private readonly cols = new Int32List();
   private readonly types = new Int32List();
@@ -118,7 +126,6 @@ export class GridBuilder {
     private readonly date1904 = false,
   ) {}
 
-  /** Cells must arrive in ascending (row, col) order. `formula` is "" for a constant cell. */
   add(row: number, col: number, type: StoredType, raw: string, formatId: number, formula: string): void {
     while (this.rowPtr.length <= row) this.rowPtr.push(this.cols.length);
     this.cols.push(col);
@@ -147,6 +154,65 @@ export class GridBuilder {
       formula: this.formula.toString(),
     };
   }
+}
+
+/** Joins grids of consecutive row ranges of one sheet. `firstRow` is the row of the sheet at row 0 of the grid. */
+export function joinGrids(parts: ReadonlyArray<{ firstRow: number; grid: PackedGrid }>): PackedGrid {
+  const grids = parts.map((p) => p.grid);
+  const total = (lengthOf: (grid: PackedGrid) => number): number => grids.reduce((sum, grid) => sum + lengthOf(grid), 0);
+  const cellCount = total((g) => g.cols.length);
+  const rowCount = parts.reduce((max, { firstRow, grid }) => (grid.rowCount > 0 ? firstRow + grid.rowCount : max), 0);
+  const seed = grids[0]!.valueHashes?.seed;
+  const joined = {
+    rowPtr: new Int32Array(rowCount + 1),
+    cols: new Int32Array(cellCount),
+    types: new Uint8Array(cellCount),
+    formatIds: new Uint16Array(cellCount),
+    rawEnd: new Int32Array(cellCount),
+    formulaEnd: new Int32Array(cellCount),
+    hashes: new Int32Array(cellCount),
+  };
+  let cells = 0;
+  let rows = 0;
+  let rawChars = 0;
+  let formulaChars = 0;
+  for (const { firstRow, grid } of parts) {
+    joined.cols.set(grid.cols, cells);
+    joined.types.set(grid.types, cells);
+    joined.formatIds.set(grid.formatIds, cells);
+    if (grid.valueHashes) joined.hashes.set(grid.valueHashes.hashes, cells);
+    for (let i = 0; i < grid.cols.length; i++) {
+      joined.rawEnd[cells + i] = grid.rawEnd[i]! + rawChars;
+      joined.formulaEnd[cells + i] = grid.formulaEnd[i]! + formulaChars;
+    }
+    if (grid.rowCount > 0) {
+      while (rows < firstRow) joined.rowPtr[rows++] = cells;
+      for (let r = 0; r < grid.rowCount; r++) joined.rowPtr[rows++] = grid.rowPtr[r]! + cells;
+    }
+    cells += grid.cols.length;
+    rawChars += grid.raw.length;
+    formulaChars += grid.formula.length;
+  }
+  joined.rowPtr[rowCount] = cells;
+  const { hashes, ...arrays } = joined;
+  const { formats, date1904 } = grids[0]!;
+  return {
+    ...arrays,
+    rowCount,
+    colCount: grids.reduce((max, g) => Math.max(max, g.colCount), 0),
+    formats,
+    date1904,
+    raw: grids.map((g) => g.raw).join(""),
+    formula: grids.map((g) => g.formula).join(""),
+    ...(seed !== undefined && grids.every((g) => g.valueHashes?.seed === seed) && { valueHashes: { seed, hashes } }),
+  };
+}
+
+/** The grid with other formulas in some cells, by cell index. */
+export function withFormulas(grid: PackedGrid, formulas: ReadonlyMap<number, string>): PackedGrid {
+  const column = new TextColumn();
+  for (let i = 0; i < grid.cols.length; i++) column.push(formulas.get(i) ?? cellFormula(grid, i) ?? "");
+  return { ...grid, formulaEnd: column.ends.toArray(), formula: column.toString() };
 }
 
 function decodeCell(grid: PackedGrid, i: number): Cell {
@@ -189,7 +255,8 @@ export function viewWorkbook(wb: PackedWorkbook): WorkbookData {
 export function copyWorkbook(wb: PackedWorkbook): PackedWorkbook {
   return {
     fileName: wb.fileName,
-    sheets: wb.sheets.map(({ name, merges, grid }) => ({
+    // The hashes serve only the comparison, which keeps the source.
+    sheets: wb.sheets.map(({ name, merges, grid: { valueHashes: _, ...grid } }) => ({
       name,
       merges,
       grid: {
@@ -382,12 +449,13 @@ export function cellCodeAt(rows: PackedRows, row: number, col: number): CellCode
 
 /* ---------------------------------------------------------------- transfer */
 
-function gridBuffers(g: PackedGrid): ArrayBuffer[] {
-  return [g.rowPtr, g.cols, g.types, g.formatIds, g.rawEnd, g.formulaEnd].map((a) => a.buffer as ArrayBuffer);
+export function gridTransferables({ rowPtr, cols, types, formatIds, rawEnd, formulaEnd, valueHashes }: PackedGrid): ArrayBuffer[] {
+  const arrays = [rowPtr, cols, types, formatIds, rawEnd, formulaEnd, ...(valueHashes ? [valueHashes.hashes] : [])];
+  return arrays.map((a) => a.buffer as ArrayBuffer);
 }
 
 export function workbookTransferables(wb: PackedWorkbook): ArrayBuffer[] {
-  return wb.sheets.flatMap((s) => gridBuffers(s.grid));
+  return wb.sheets.flatMap((s) => gridTransferables(s.grid));
 }
 
 export function diffTransferables(diff: PackedWorkbookDiff): ArrayBuffer[] {
