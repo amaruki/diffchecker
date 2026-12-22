@@ -135,7 +135,14 @@ export function TextMode({ active }: { active: boolean }) {
     return () => clearTimeout(timer);
   }, [workerError, state.comparison.status]);
 
+  const confirmDiscard = (side?: Side) => {
+    const slots = side ? [state[side]] : [state.original, state.modified];
+    if (!slots.some((slot) => slot.status === "ready" && slot.text)) return true;
+    return window.confirm(side ? `Discard the ${side} text? This cannot be undone.` : "Discard the current text? This cannot be undone.");
+  };
+
   const restartEngine = (clearInputs: boolean) => {
+    if (clearInputs && !confirmDiscard()) return;
     setWorkerError(null);
     setSlowRun(false);
     setPendingDebounce(false);
@@ -151,7 +158,7 @@ export function TextMode({ active }: { active: boolean }) {
     dispatch({ type: "TEXT_EDITED", side, text });
   }, []);
   const onClear = (side: Side) => {
-    dispatch({ type: "CLEARED", side });
+    if (confirmDiscard(side)) dispatch({ type: "CLEARED", side });
   };
 
   const loadFile = useCallback(async (side: Side, file: File) => {
@@ -169,7 +176,7 @@ export function TextMode({ active }: { active: boolean }) {
   /** Dropping two files at once fills both sides in order. */
   const onFiles = (side: Side, files: File[]) => {
     const [first, second] = files;
-    if (!first) return;
+    if (!first || !confirmDiscard(second ? undefined : side)) return;
     if (second) {
       setEditing(null);
       void loadFile("original", first);
@@ -212,6 +219,7 @@ export function TextMode({ active }: { active: boolean }) {
 
   /** Back to empty editors with the cursor in Original: the next pair is two pastes away. */
   const newComparison = () => {
+    if (!confirmDiscard()) return;
     dispatch({ type: "CLEARED", side: "original" });
     dispatch({ type: "CLEARED", side: "modified" });
     requestAnimationFrame(() => originalRef.current?.focus());
@@ -268,7 +276,7 @@ export function TextMode({ active }: { active: boolean }) {
     : undefined;
 
   const openSaved = (snapshot: ComparisonSnapshot) => {
-    if (snapshot.mode !== "text") return;
+    if (snapshot.mode !== "text" || !confirmDiscard()) return;
     lastInput.current = { how: "file" };
     setEditing(null);
     setOptions(snapshot.options);
@@ -468,7 +476,7 @@ export function TextMode({ active }: { active: boolean }) {
             </span>
             {slowRun && (
               <Button variant="outline" size="xs" onClick={() => restartEngine(true)}>
-                Cancel comparison
+                Cancel and clear text
               </Button>
             )}
           </div>
