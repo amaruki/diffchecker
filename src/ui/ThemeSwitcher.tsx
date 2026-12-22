@@ -1,15 +1,8 @@
 import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 
-const THEME_ORDER = ["system", "light", "dark"] as const;
-
-const THEMES = {
-  system: { label: "System theme", short: "System", icon: MonitorIcon },
-  light: { label: "Light theme", short: "Light", icon: SunIcon },
-  dark: { label: "Dark theme", short: "Dark", icon: MoonIcon },
-} as const;
-
-type Theme = (typeof THEME_ORDER)[number];
+const THEMES = { system: MonitorIcon, light: SunIcon, dark: MoonIcon };
+type Theme = keyof typeof THEMES;
 
 function isTheme(value: unknown): value is Theme {
   return typeof value === "string" && Object.hasOwn(THEMES, value);
@@ -44,47 +37,26 @@ export function ThemeSwitcher() {
     }
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const idx = THEME_ORDER.indexOf(theme);
-    let next: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % THEME_ORDER.length;
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + THEME_ORDER.length) % THEME_ORDER.length;
-    if (next === null) return;
-    e.preventDefault();
-    const targetTheme = THEME_ORDER[next]!;
-    selectTheme(targetTheme);
-    const btn = e.currentTarget.querySelector<HTMLButtonElement>(`[data-theme-option="${targetTheme}"]`);
-    btn?.focus();
-  };
-
+  const ThemeIcon = THEMES[theme];
   return (
-    <div
-      role="radiogroup"
-      aria-label="Theme"
-      onKeyDown={onKeyDown}
-      className="inline-flex shrink-0 items-center"
+    <label
+      className="relative grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-within:outline-2 focus-within:outline-ring pointer-coarse:size-11"
+      title={`Theme: ${theme}`}
     >
-      {THEME_ORDER.map((value) => {
-        const { label, short, icon: ThemeIcon } = THEMES[value];
-        const checked = theme === value;
-        return (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={checked}
-            aria-label={label}
-            title={label}
-            tabIndex={checked ? 0 : -1}
-            data-theme-option={value}
-            onClick={() => selectTheme(value)}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none motion-safe:transition-[color,background-color] motion-safe:duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 aria-checked:bg-muted aria-checked:text-foreground pointer-coarse:size-11"
-          >
-            <ThemeIcon className="size-3.5" aria-hidden />
-            <span className="sr-only">{short}</span>
-          </button>
-        );
-      })}
-    </div>
+      <ThemeIcon className="size-4" aria-hidden />
+      <select
+        aria-label="Theme"
+        className="absolute inset-0 size-full cursor-pointer bg-card text-base text-foreground opacity-0"
+        value={theme}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (isTheme(value)) selectTheme(value);
+        }}
+      >
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
   );
 }
