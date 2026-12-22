@@ -53,14 +53,3 @@ export function useScrollSync(
 
   return { onLeftScroll, onRightScroll };
 }
-
-/** Pure stateless helper for direct/non-hook callers and unit tests. */
-export function syncScroll(from: RefObject<HTMLElement | null>, to: RefObject<HTMLElement | null>): () => void {
-  return () => {
-    const a = from.current;
-    const b = to.current;
-    if (!a || !b) return;
-    if (Math.abs(b.scrollTop - a.scrollTop) > SUBPIXEL_EPSILON) b.scrollTop = a.scrollTop;
-    if (Math.abs(b.scrollLeft - a.scrollLeft) > SUBPIXEL_EPSILON) b.scrollLeft = a.scrollLeft;
-  };
-}
