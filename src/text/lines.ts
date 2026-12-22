@@ -44,11 +44,6 @@ export function unifyLineEndings(text: string): string {
 const WORD_RE = /[\p{L}\p{N}_]+/gu;
 const MAX_LINE_WORDS = 512;
 
-/** Words of a line (letters, digits, underscore), in order. */
-export function lineWords(line: string): string[] {
-  return line.match(WORD_RE) ?? [];
-}
-
 /** The words of a line as interned ids, sorted ascending. A repeated word appears once per use. */
 export type WordBag = Int32Array;
 
@@ -62,7 +57,10 @@ export function lineWordBag(line: string, words: Interner, maxWords = MAX_LINE_W
   return Int32Array.from(ids).sort();
 }
 
-/** Dice coefficient between two word multisets, from 0 to 1. Merges the sorted ids, because a gap compares every pair of its lines. */
+/**
+ * Dice coefficient between two word multisets, from 0 to 1: 2·common / (|a| + |b|). Lines without
+ * words (brackets, punctuation) score 0. Merges the sorted ids, because a gap compares every pair of its lines.
+ */
 export function wordBagSimilarity(a: WordBag, b: WordBag): number {
   if (a.length === 0 || b.length === 0) return 0;
   let common = 0;
@@ -73,25 +71,6 @@ export function wordBagSimilarity(a: WordBag, b: WordBag): number {
     if (d === 0) common++;
     if (d <= 0) i++;
     if (d >= 0) j++;
-  }
-  return (2 * common) / (a.length + b.length);
-}
-
-/**
- * Dice coefficient of two word multisets, from 0 to 1: 2·common / (|a| + |b|).
- * Lines without words (brackets, punctuation) score 0 against everything.
- */
-export function wordSimilarity(a: readonly string[], b: readonly string[]): number {
-  if (a.length === 0 || b.length === 0) return 0;
-  const counts = new Map<string, number>();
-  for (const w of a) counts.set(w, (counts.get(w) ?? 0) + 1);
-  let common = 0;
-  for (const w of b) {
-    const c = counts.get(w);
-    if (c) {
-      common++;
-      counts.set(w, c - 1);
-    }
   }
   return (2 * common) / (a.length + b.length);
 }

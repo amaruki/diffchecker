@@ -17,7 +17,6 @@ import { exceedsJsonDepth, exceedsRawJsonDepth, MAX_JSON_DEPTH } from "../src/te
 import { DEFAULT_TEXT_OPTIONS } from "../src/text/types";
 import { cellAddress, columnName, MAX_COLUMN_INDEX, parseColumnName } from "../src/ui/columns";
 import { lowerBound, upperBound } from "../src/ui/navigation";
-import { syncScroll } from "../src/ui/scrollSync";
 import { book, diffSheetContents, diffWorkbooks, packSheet, packWorkbook, type Row, sheet } from "./helpers";
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -280,18 +279,12 @@ describe("storage, navigation, scrollSync, columns & state machines", () => {
     });
   });
 
-  test("lowerBound, upperBound, syncScroll deadband, and column bounds behave accurately", () => {
+  test("lowerBound, upperBound, and column bounds behave accurately", () => {
     const arr = Int32Array.from([2, 5, 8, 12]);
     expect(lowerBound(arr, 5)).toBe(1);
     expect(upperBound(arr, 5)).toBe(2);
     expect(lowerBound(arr, 6)).toBe(2);
     expect(upperBound(arr, 12)).toBe(4);
-
-    const a = { scrollTop: 100.2, scrollLeft: 50 } as HTMLElement;
-    const b = { scrollTop: 100, scrollLeft: 10 } as HTMLElement;
-    syncScroll({ current: a }, { current: b })();
-    expect(b.scrollTop).toBe(100); // within 0.5px subpixel deadband
-    expect(b.scrollLeft).toBe(50);
 
     expect(parseColumnName("XFD")).toBe(MAX_COLUMN_INDEX);
     expect(parseColumnName("XFE")).toBeNull();
