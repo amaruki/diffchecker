@@ -146,10 +146,10 @@ src/state/     Explicit state machines & IndexedDB / localStorage persistence
 src/ui/        Spreadsheet & Text/JSON React components, scroll sync, keyboard navigation
 ```
 
-- **50,000 × 12 spreadsheet benchmark** (production build, Chrome): ~12–16 s parse (worker), ~1.4–2.1 s aligned diff (worker), 143 ms max main-thread task while loading, 0 tasks > 50 ms while scrolling.
-- **Text & JSON benchmark** (`bun`): 21 ms for the sample JSON in-browser; 1.2–2.5 s for a 200k-line text file; 3.3–5.5 s for a 50k-object JSON array (450k printed lines).
+- **Spreadsheet benchmark** (production build, headless Chromium): 2.0 s from choosing the files to the first difference for a 50,000 × 12 pair, and 6.9 s for a 500,000 × 12 pair.
+- **Text & JSON benchmark** (Node): 0.6 s for a 200k-line text file; about 2.5 s for a 50k-object JSON array (450k printed lines).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture notes, state-machine transition tables, benchmarks, and known limitations/roadmap.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture notes, state-machine transition tables, benchmarks, technical debt, and known limits.
 
 ---
 

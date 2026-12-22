@@ -40,14 +40,12 @@ If `chromium` or `google-chrome` is not installed locally, `bun run test:smoke` 
 
 ## Good Areas for Contributions
 
-Check [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#known-limitations--technical-debt) for documented improvement opportunities, including:
+Check [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#technical-debt) for the technical debt and the known limits, including:
 
-- Parallelizing workbook parsing across two workers or streaming XML parsing
-- Cooperative diff cancellation when options change mid-run
-- Caching normalized row signatures across matching-mode switches
+- One alignment for the line view and the change list of a JSON comparison
+- Reusing the unchanged side when one text is edited
 - Header-based column alignment or composite key-column matching
 - Structural diff parsers (e.g. YAML, XML, CSV) producing the existing `JsonValue` tree
-- Lossless large-number JSON parsing
 
 ## Pull Request Process
 
