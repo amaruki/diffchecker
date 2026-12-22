@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { packRows } from "../src/core/pack";
 import { replaceSetAsideRows, setAsideRowsOf, swapSetAsideSides } from "../src/core/setAsideRows";
 import { DEFAULT_OPTIONS, type DiffOptions, type RowMatching } from "../src/core/types";
 import { NO_ROWS_SELECTED, selectRow } from "../src/ui/rowSelection";
-import { book, type Literal, sheet } from "./helpers";
+import { book, diffWorkbooks, type Literal, sheet } from "./helpers";
 
 const without = (original: number[], modified: number[], more: Partial<DiffOptions> = {}): DiffOptions => ({
   ...DEFAULT_OPTIONS,

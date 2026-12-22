@@ -12,15 +12,12 @@ export interface RowIds {
   id: Int32Array;
 }
 
-export interface KeyedRowRef {
-  index: number;
-  key: string;
-}
-
 export interface RowPair {
   orig: number;
   mod: number;
 }
+
+const maxOf = (x: number, y: number): number => (x > y ? x : y);
 
 /** Regions up to this many cells (p × q) get an exact LCS; larger ones pair by position. */
 const LCS_CELL_LIMIT = 1_000_000;
@@ -53,34 +50,31 @@ export function alignByIndex(a: Int32Array, b: Int32Array): RowPair[] {
 /* ------------------------------------------------------------- key matching */
 
 /**
- * Rows pair when their key values are equal. The k-th occurrence of a duplicate
+ * Rows pair when their keys are equal; `id` identifies the key here. The k-th occurrence of a duplicate
  * key in the original pairs with the k-th occurrence in the modified file.
  * Output follows modified order; each removed row appears before the first
  * pair whose original index is greater than its own.
  */
-export function alignByKey(a: KeyedRowRef[], b: KeyedRowRef[]): RowPair[] {
-  const queues = new Map<string, number[]>();
-  for (const ref of a) {
-    const q = queues.get(ref.key);
-    if (q) q.push(ref.index);
-    else queues.set(ref.key, [ref.index]);
+export function alignByKey(a: RowIds, b: RowIds): RowPair[] {
+  const idCount = 1 + Math.max(b.id.reduce(maxOf, -1), a.id.reduce(maxOf, -1));
+  // Per key, 1 + the position of its first unmatched original row; `next` chains the later ones. 0 = none.
+  const first = new Int32Array(idCount);
+  const next = new Int32Array(a.id.length);
+  for (let i = a.id.length - 1; i >= 0; i--) {
+    next[i] = first[a.id[i]!]!;
+    first[a.id[i]!] = i + 1;
   }
-  const heads = new Map<string, number>();
-  const used = new Set<number>();
+  const used = new Uint8Array(a.id.length);
   const matched: RowPair[] = [];
-  for (const ref of b) {
-    const q = queues.get(ref.key);
-    const h = heads.get(ref.key) ?? 0;
-    const origIndex = q?.[h];
-    if (origIndex !== undefined) {
-      heads.set(ref.key, h + 1);
-      used.add(origIndex);
-      matched.push({ orig: origIndex, mod: ref.index });
-    } else {
-      matched.push({ orig: -1, mod: ref.index });
+  for (let j = 0; j < b.id.length; j++) {
+    const i = first[b.id[j]!]! - 1;
+    if (i >= 0) {
+      first[b.id[j]!] = next[i]!;
+      used[i] = 1;
     }
+    matched.push({ orig: i < 0 ? -1 : a.index[i]!, mod: b.index[j]! });
   }
-  const removed = a.filter((ref) => !used.has(ref.index)).map((ref) => ref.index);
+  const removed = a.index.filter((_, i) => used[i] === 0);
 
   const out: RowPair[] = [];
   let r = 0;
@@ -177,8 +171,6 @@ export function alignBySequence(a: RowIds, b: RowIds): RowPair[] {
   }
   return out;
 }
-
-const maxOf = (x: number, y: number): number => (x > y ? x : y);
 
 type AnchorFinder = (a0: number, a1: number, b0: number, b1: number) => Array<[number, number]>;
 

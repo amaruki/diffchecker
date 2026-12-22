@@ -1,13 +1,10 @@
-import { alignByIndex, alignByKey, alignBySequence, type KeyedRowRef, type RowIds, type RowPair } from "./align";
+import { alignByIndex, alignByKey, alignBySequence, type RowIds, type RowPair } from "./align";
 import { ascending } from "./ascending";
-import { withoutColumns } from "./hiddenColumns";
-import { keyOf } from "./normalize";
-import { cellAt } from "./pack";
-import { comparePackedRows, type GridRows } from "./packedRows";
-import type { RowComparison } from "./rowComparison";
-import { withoutRows, type ReducedSheet } from "./setAsideRows";
-import { compareRowsBySignature } from "./signatureRows";
-import type { AlignedRow, DiffCounts, DiffOptions, SheetData, WorkbookSide } from "./types";
+import { comparedMerges } from "./merges";
+import type { PackedSheet } from "./pack";
+import { comparePackedRows, type RowComparison } from "./packedRows";
+import { remainingRows } from "./setAsideRows";
+import type { AlignedRow, DiffCounts, DiffOptions, WorkbookSide } from "./types";
 
 export interface SheetContentDiff {
   colCount: number;
@@ -43,12 +40,6 @@ export interface LeftOut {
 
 const NOTHING_LEFT_OUT: LeftOut = { columns: [], originalRows: [], modifiedRows: [] };
 
-/** The remaining rows as rows of the packed grid. Null for a missing sheet; undefined when the sheet is not packed. */
-function gridRows(full: SheetData | null, reduced: ReducedSheet | null): GridRows | null | undefined {
-  if (!full || !reduced) return null;
-  return full.rows.grid && { grid: full.rows.grid, rows: reduced.fullIndex };
-}
-
 /** The rows that take part in matching. */
 function matchedRows(comparison: RowComparison, side: WorkbookSide, opts: DiffOptions): RowIds {
   const ids = side === "original" ? comparison.originalIds : comparison.modifiedIds;
@@ -58,12 +49,16 @@ function matchedRows(comparison: RowComparison, side: WorkbookSide, opts: DiffOp
   return { index: filled, id: filled.map((row) => ids[row]!) };
 }
 
-/** Reads the full sheet, because its packed grid gives one cell without decoding the row. */
-function keyedRefs(sheet: SheetData | null, reduced: ReducedSheet | null, index: Int32Array, opts: DiffOptions): KeyedRowRef[] {
-  const refs: KeyedRowRef[] = [];
-  if (!sheet || !reduced) return refs;
-  for (const row of index) refs.push({ index: row, key: keyOf(cellAt(sheet.rows, reduced.fullIndex[row]!, opts.keyColumn), opts) });
-  return refs;
+/** Numbers the key of each row; the rows of both sides share `keys`. */
+function keyIds(comparison: RowComparison, side: WorkbookSide, index: Int32Array, keys: Map<string, number>): RowIds {
+  const id = new Int32Array(index.length);
+  for (let i = 0; i < id.length; i++) {
+    const key = comparison.keyOf(side, index[i]!);
+    let known = keys.get(key);
+    if (known === undefined) keys.set(key, (known = keys.size));
+    id[i] = known;
+  }
+  return { index, id };
 }
 
 /**
@@ -71,42 +66,37 @@ function keyedRefs(sheet: SheetData | null, reduced: ReducedSheet | null, index:
  * (added or removed sheet); every row of the other side is then added/removed.
  */
 export function diffSheetContents(
-  origSheet: SheetData | null,
-  modSheet: SheetData | null,
+  original: PackedSheet | null,
+  modified: PackedSheet | null,
   opts: DiffOptions,
   leftOut: LeftOut = NOTHING_LEFT_OUT,
 ): SheetContentDiff {
-  const origRows = origSheet && withoutRows(origSheet, leftOut.originalRows);
-  const modRows = modSheet && withoutRows(modSheet, leftOut.modifiedRows);
-  const orig = origRows && withoutColumns(origRows.sheet, leftOut.columns);
-  const mod = modRows && withoutColumns(modRows.sheet, leftOut.columns);
-  const origPacked = gridRows(origSheet, origRows);
-  const modPacked = gridRows(modSheet, modRows);
-  const comparison =
-    origPacked !== undefined && modPacked !== undefined
-      ? comparePackedRows(origPacked, modPacked, opts, leftOut.columns)
-      : compareRowsBySignature(orig?.rows ?? null, mod?.rows ?? null, opts);
+  const origRows = original && { grid: original.grid, rows: remainingRows(original.grid.rowCount, leftOut.originalRows) };
+  const modRows = modified && { grid: modified.grid, rows: remainingRows(modified.grid.rowCount, leftOut.modifiedRows) };
+  const comparison = comparePackedRows(origRows, modRows, opts, leftOut.columns);
   const { originalIds, modifiedIds } = comparison;
   const a = matchedRows(comparison, "original", opts);
   const b = matchedRows(comparison, "modified", opts);
-  const align = (): RowPair[] => {
-    switch (opts.rowMatching) {
-      case "index":
-        return alignByIndex(a.index, b.index);
-      case "key":
-        return alignByKey(keyedRefs(origSheet, origRows, a.index, opts), keyedRefs(modSheet, modRows, b.index, opts));
-      case "aligned":
-        return alignBySequence(a, b);
+  let pairs: RowPair[];
+  switch (opts.rowMatching) {
+    case "index":
+      pairs = alignByIndex(a.index, b.index);
+      break;
+    case "key": {
+      const keys = new Map<string, number>();
+      pairs = alignByKey(keyIds(comparison, "original", a.index, keys), keyIds(comparison, "modified", b.index, keys));
+      break;
     }
-  };
-  const pairs = align();
+    case "aligned":
+      pairs = alignBySequence(a, b);
+  }
   const counts = emptyCounts();
   const rows: AlignedRow[] = new Array(pairs.length);
 
   for (let k = 0; k < pairs.length; k++) {
     const { orig: o, mod: m } = pairs[k]!;
-    const origIndex = origRows && o !== -1 ? origRows.fullIndex[o]! : -1;
-    const modIndex = modRows && m !== -1 ? modRows.fullIndex[m]! : -1;
+    const origIndex = origRows && o !== -1 ? origRows.rows[o]! : -1;
+    const modIndex = modRows && m !== -1 ? modRows.rows[m]! : -1;
     if (o === -1) {
       const cells = comparison.addedCells(m);
       counts.addedRows++;
@@ -131,14 +121,14 @@ export function diffSheetContents(
     }
   }
 
-  const mergesA = new Set(orig?.merges ?? []);
-  const mergesB = new Set(mod?.merges ?? []);
+  const mergesA = new Set(comparedMerges(original?.merges ?? [], leftOut.columns, leftOut.originalRows));
+  const mergesB = new Set(comparedMerges(modified?.merges ?? [], leftOut.columns, leftOut.modifiedRows));
   const mergesAdded = [...mergesB].filter((r) => !mergesA.has(r));
   const mergesRemoved = [...mergesA].filter((r) => !mergesB.has(r));
   counts.mergeChanges = mergesAdded.length + mergesRemoved.length;
 
   return {
-    colCount: Math.max(orig?.colCount ?? 0, mod?.colCount ?? 0),
+    colCount: Math.max(original?.grid.colCount ?? 0, modified?.grid.colCount ?? 0),
     rows,
     counts,
     mergesAdded,

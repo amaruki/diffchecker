@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { diffSheetContents } from "../src/core/diffSheet";
-import { diffWorkbooks } from "../src/core/diffWorkbook";
+import { diffSheetContents as diffPackedSheets } from "../src/core/diffSheet";
 import { resolveFormat } from "../src/core/format";
-import { cellText, GridBuilder, viewWorkbook, type StoredType } from "../src/core/pack";
+import { cellText, GridBuilder, type StoredType } from "../src/core/pack";
 import { DEFAULT_OPTIONS, type AlignedRow, type DiffOptions } from "../src/core/types";
-import { book, clone, fx, PEOPLE, sheet, type Literal } from "./helpers";
+import { book, clone, diffSheetContents, diffWorkbooks, fx, type Literal, PEOPLE, sheet } from "./helpers";
 
 const opts = (o: Partial<DiffOptions> = {}): DiffOptions => ({ ...DEFAULT_OPTIONS, ...o });
 const nonSame = (s: { rows: AlignedRow[] }) => s.rows.filter((r) => r.status !== "same");
@@ -70,11 +69,11 @@ describe("cell changes", () => {
     const formatted = (code: string, type: StoredType, raw: string) => {
       const grid = new GridBuilder([resolveFormat(200, new Map([[200, code]]))]);
       grid.add(0, 0, type, raw, 0, "");
-      const packed = { fileName: "f.xlsx", sheets: [{ name: "S", merges: [], grid: grid.finish() }] };
-      return { text: cellText(packed.sheets[0]!.grid, 0), sheet: viewWorkbook(packed).sheets[0]! };
+      const sheet = { name: "S", merges: [], grid: grid.finish() };
+      return { text: cellText(sheet.grid, 0), sheet };
     };
     const changed = (x: ReturnType<typeof formatted>, y: ReturnType<typeof formatted>) =>
-      diffSheetContents(x.sheet, y.sheet, opts()).counts.changedCells;
+      diffPackedSheets(x.sheet, y.sheet, opts()).counts.changedCells;
 
     const plain = formatted("0.0", "n", "1234.5");
     const currency = formatted('"$"#,##0.00', "n", "1234.5");

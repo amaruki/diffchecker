@@ -1,9 +1,9 @@
-import { hashValues } from "../src/core/valueHash";
+import { hashCells } from "../src/core/valueHash";
 import { createBlockParser, type OpenBlockParsers } from "../src/core/xlsx/sheetBlocks";
 import { describe, expect, test } from "bun:test";
 import { deflateRawSync } from "node:zlib";
 import { generalText } from "../src/core/format";
-import { cellIndex, readCell, type PackedWorkbook } from "../src/core/pack";
+import { cellIndex, readCell, type PackedWorkbook, type PackedGrid } from "../src/core/pack";
 import { parseWorkbook } from "../src/core/parse";
 import { movableFormula } from "../src/core/xlsx/sharedFormula";
 import { attribute, attributes, decodeXml, XmlScanner, type XmlTag } from "../src/core/xlsx/xml";
@@ -173,6 +173,14 @@ test("a shared formula moves relative references only", () => {
   expect(at(6, 7)).toBe("B3+$A3+B$1+$A$1+LOG10(C4)+Sheet1!D5+TAXES2024");
 });
 
+/** In two parts, as a comparison with pauses computes them. */
+function exactHashes(grid: PackedGrid, seed: number): Int32Array {
+  const hashes = new Int32Array(grid.cols.length);
+  const half = hashes.length >> 1;
+  for (const [from, to] of [[0, half], [half, hashes.length]] as const) hashCells(grid, { ignoreCase: false, trimWhitespace: false }, seed, hashes, from, to);
+  return hashes;
+}
+
 test("plain cells read the same as cells in any other form", async () => {
   const numbers = ["0", "-0", "7", "-7", "007", "00", "1.50", "1.0", "0.5", "-12.25", ".5", "5.", "-", "1.2.3", "0.00001", "0.000001", "0.0000001", "0.00000012", "1e3", "1E-7", "123456789012345", "1234567890123456", "12345678901.2345", "0.1000000000000000055", "+5", " 5", "5 ", "1_0", "5&#48;", "1_x0030_"];
   const cells = [
@@ -193,7 +201,7 @@ test("plain cells read the same as cells in any other form", async () => {
   const grid = await gridOf(cells);
   // A space inside the tag is the same XML, but not the plain form.
   expect(grid).toEqual(await gridOf(cells.map((c) => c.replace("</c>", "</c >").replace("/>", " />"))));
-  expect(grid.valueHashes!.hashes).toEqual(hashValues(grid, { ignoreCase: false, trimWhitespace: false }, grid.valueHashes!.seed));
+  expect(grid.valueHashes!.hashes).toEqual(exactHashes(grid, grid.valueHashes!.seed));
 });
 
 test("shared formulas read the same in any form", async () => {
@@ -254,7 +262,7 @@ describe("parsing in blocks", () => {
     if ("wb" in blocks) {
       for (const { grid } of blocks.wb.sheets) {
         hashes.push(grid.valueHashes?.hashes);
-        if (grid.valueHashes) expect(grid.valueHashes.hashes).toEqual(hashValues(grid, { ignoreCase: false, trimWhitespace: false }, 1));
+        if (grid.valueHashes) expect(grid.valueHashes.hashes).toEqual(exactHashes(grid, 1));
         delete grid.valueHashes;
       }
     }

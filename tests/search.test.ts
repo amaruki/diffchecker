@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { diffSheetContents } from "../src/core/diffSheet";
 import { GENERAL_FORMAT, resolveFormat } from "../src/core/format";
 import { cellText, GridBuilder, packRows } from "../src/core/pack";
 import { searchGrid } from "../src/core/searchGrid";
 import { DEFAULT_OPTIONS } from "../src/core/types";
 import { searchStops, stopAt } from "../src/ui/sheetSearch";
-import { fx, type Literal, packSheet, sheet } from "./helpers";
+import { diffSheetContents, fx, type Literal, packSheet, sheet } from "./helpers";
 
 const find = (rows: Literal[][], query: string, more: { hidden?: number[]; formulas?: boolean } = {}) => {
   const { grid } = packSheet(sheet("S", rows));

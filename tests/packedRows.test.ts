@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { diffSheetContents } from "../src/core/diffSheet";
-import { matchSheets } from "../src/core/diffWorkbook";
+import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { IdTable } from "../src/core/idTable";
 import { GENERAL_FORMAT } from "../src/core/format";
-import { GridBuilder, viewWorkbook, type PackedGrid, type StoredType } from "../src/core/pack";
-import { DEFAULT_OPTIONS, type CompareMode, type DiffOptions, type RowMatching, type SheetData } from "../src/core/types";
+import { cellIndex, GridBuilder, readCell, type PackedGrid, type StoredType } from "../src/core/pack";
+import { comparePackedRows } from "../src/core/packedRows";
+import { DEFAULT_OPTIONS, type CompareMode, type DiffOptions } from "../src/core/types";
 
 /** Repeatable pseudo-random integers (mulberry32). */
 function random(seed: number): (below: number) => number {
@@ -54,55 +54,96 @@ function randomGrid(next: (below: number) => number, date1904: boolean): PackedG
   return grid.finish(42);
 }
 
-const asSheet = (grid: PackedGrid): SheetData => viewWorkbook({ fileName: "t.xlsx", sheets: [{ name: "S", merges: [], grid }] }).sheets[0]!;
-/** The same rows without the grid, which makes the engine compare signatures. */
-const withoutGrid = (s: SheetData): SheetData => ({ ...s, rows: { length: s.rows.length, at: (r) => s.rows.at(r) } });
+/** The rules for one cell in their plainest form: equal cells give equal text, and null takes no part. */
+function plainCell(grid: PackedGrid, row: number, col: number, opts: DiffOptions): { value: string; formula: string | null; compared: string } | null {
+  const i = cellIndex(grid, row, col);
+  if (i < 0) return null;
+  const cell = readCell(grid, i);
+  const fold = (text: string, toCase: (s: string) => string) => {
+    const trimmed = opts.trimWhitespace ? text.trim() : text;
+    return opts.ignoreCase ? toCase(trimmed) : trimmed;
+  };
+  const text = cell.type === "s" ? fold(cell.raw, (s) => s.toLowerCase()) : cell.type === "n" ? String(Number(Number(cell.raw).toPrecision(15))) : cell.raw;
+  if (opts.ignoreEmpty && cell.type === "s" && text === "" && cell.formula === null) return null;
+  const value = `${cell.type}:${text}`;
+  const formula = cell.formula === null ? null : fold(cell.formula, (s) => s.toUpperCase());
+  return { value, formula, compared: opts.compareMode === "formulas" && formula !== null ? `=${formula}` : value };
+}
 
 describe("comparePackedRows", () => {
-  test("finds the same renamed sheets as the signature comparison", () => {
-    for (let seed = 0; seed < 40; seed++) {
-      const next = random(seed + 5000);
-      const grid = randomGrid(next, false);
-      const named = (g: PackedGrid, name: string): SheetData => ({ ...asSheet(g), name });
-      const a = [named(grid, "Old"), named(randomGrid(next, false), "Other")];
-      const b = [named(randomGrid(next, false), "X"), named(seed % 2 === 0 ? grid : randomGrid(next, false), "New")];
-      expect(matchSheets(a, b, DEFAULT_OPTIONS)).toEqual(matchSheets(a.map(withoutGrid), b.map(withoutGrid), DEFAULT_OPTIONS));
-    }
-  });
-
-  test("gives the same result as the signature comparison under every option", () => {
+  test("follows the plain cell rules under every option", () => {
     let changed = 0;
     for (let seed = 0; seed < 16; seed++) {
       const next = random(seed + 1000);
-      const a = asSheet(randomGrid(next, false));
-      const b = asSheet(randomGrid(next, seed % 3 === 0));
-      for (const rowMatching of ["aligned", "index", "key"] satisfies RowMatching[]) {
-        for (const compareMode of ["values", "formulas"] satisfies CompareMode[]) {
-          for (let flags = 0; flags < 8; flags++) {
-            const options: DiffOptions = {
-              ...DEFAULT_OPTIONS,
-              rowMatching,
-              compareMode,
-              keyColumn: 1,
-              ignoreEmpty: (flags & 1) !== 0,
-              ignoreCase: (flags & 2) !== 0,
-              trimWhitespace: (flags & 4) !== 0,
-            };
-            const leftOut = {
-              columns: seed % 2 === 0 ? [] : [2],
-              originalRows: seed % 5 === 0 ? [0, 7, 8] : [],
-              modifiedRows: seed % 7 === 0 ? [3, 41] : [],
-            };
-            const packed = diffSheetContents(a, b, options, leftOut);
-            expect(packed).toEqual(diffSheetContents(withoutGrid(a), withoutGrid(b), options, leftOut));
-            changed += packed.counts.changedCells;
+      const hidden = seed % 2 === 0 ? [] : [2];
+      const original = { grid: randomGrid(next, false), rows: Int32Array.from({ length: 42 }, (_, r) => r).filter((r) => seed % 5 !== 0 || r % 7 !== 0) };
+      const modified = { grid: randomGrid(next, seed % 3 === 0), rows: Int32Array.from({ length: 42 }, (_, r) => r) };
+      for (const compareMode of ["values", "formulas"] satisfies CompareMode[]) {
+        for (let flags = 0; flags < 8; flags++) {
+          const opts: DiffOptions = {
+            ...DEFAULT_OPTIONS,
+            compareMode,
+            keyColumn: seed % 4,
+            ignoreEmpty: (flags & 1) !== 0,
+            ignoreCase: (flags & 2) !== 0,
+            trimWhitespace: (flags & 4) !== 0,
+          };
+          const comparison = comparePackedRows(original, modified, opts, hidden);
+          const plainRows = ({ grid, rows }: typeof original) =>
+            Array.from(rows, (r) => [0, 1, 2, 3].map((c) => (hidden.includes(c) ? null : plainCell(grid, r, c, opts))));
+          const a = plainRows(original);
+          const b = plainRows(modified);
+
+          const idOfText = new Map<string, number>();
+          const plainIds = (rows: typeof a) => rows.map((row) => {
+            const text = JSON.stringify(row.map((cell) => cell?.compared ?? null));
+            if (!idOfText.has(text)) idOfText.set(text, idOfText.size);
+            return idOfText.get(text)!;
+          });
+          expect([...comparison.originalIds]).toEqual(plainIds(a));
+          expect([...comparison.modifiedIds]).toEqual(plainIds(b));
+
+          for (const [side, list, rows] of [["original", original, a], ["modified", modified, b]] as const) {
+            const oneSided = side === "original" ? comparison.removedCells : comparison.addedCells;
+            const found = rows.map((_, r) => ({ hasCells: comparison.hasCells(side, r), key: comparison.keyOf(side, r), cols: oneSided(r).map(({ col }) => col) }));
+            expect(found).toEqual(rows.map((row, r) => ({
+              hasCells: row.some((cell) => cell !== null),
+              key: plainCell(list.grid, list.rows[r]!, opts.keyColumn, opts)?.value ?? "",
+              cols: row.flatMap((cell, col) => (cell ? [col] : [])),
+            })));
           }
+          const expected = a.map((row, r) =>
+            row.flatMap((x, col) => {
+              const y = b[r]![col]!;
+              if (x === null && y === null) return [];
+              if (x === null) return [{ col, status: "added" }];
+              if (y === null) return [{ col, status: "removed" }];
+              if (x.compared === y.compared) return [];
+              return [{ col, status: "changed", kind: x.formula === y.formula ? "value" : x.value === y.value ? "formula" : "both" }];
+            }),
+          );
+          expect(a.map((_, r) => comparison.changedCells(r, r)) as unknown[]).toEqual(expected);
+          changed += expected.flat().length;
         }
       }
-      expect(diffSheetContents(a, null, DEFAULT_OPTIONS)).toEqual(diffSheetContents(withoutGrid(a), null, DEFAULT_OPTIONS));
     }
     expect(changed).toBeGreaterThan(1000);
   });
+});
+
+test("a renamed sheet is found by its rows, and an unrelated one is not", () => {
+  for (let seed = 0; seed < 10; seed++) {
+    const next = random(seed + 5000);
+    const kept = randomGrid(next, false);
+    const other = new GridBuilder();
+    for (let r = 0; r < 40; r++) other.add(r, 0, "s", `other ${r}`, 0, "");
+    const book = (name: string, extra: string) => ({
+      fileName: "t.xlsx",
+      sheets: [{ name, merges: [], grid: kept }, ...(extra ? [{ name: extra, merges: [], grid: other.finish() }] : [])],
+    });
+    const diff = diffWorkbooks(book("Old", ""), book("New", "Extra"), DEFAULT_OPTIONS);
+    expect(diff.sheets.map(({ status, origName, modName }) => [status, origName, modName])).toEqual([["renamed", "Old", "New"], ["added", null, "Extra"]]);
+  }
 });
 
 test("IdTable keeps items apart when every hash is equal", () => {

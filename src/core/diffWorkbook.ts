@@ -1,11 +1,10 @@
 import { ascending } from "./ascending";
 import { diffSheetContents, emptyCounts, hasDifferences } from "./diffSheet";
 import { hiddenColumnsOf } from "./hiddenColumns";
-import { Interner } from "./intern";
-import { rowSignature } from "./normalize";
+import type { PackedSheet, PackedWorkbook } from "./pack";
 import { filledRowIds } from "./packedRows";
 import { setAsideRowsOf } from "./setAsideRows";
-import type { DiffCounts, DiffOptions, SheetData, SheetDiff, SheetStatus, WorkbookData, WorkbookDiff } from "./types";
+import type { DiffCounts, DiffOptions, SheetDiff, SheetStatus, WorkbookDiff } from "./types";
 
 /** Minimum Jaccard similarity of the distinct rows for two unmatched sheets to count as a rename. */
 export const RENAME_SIMILARITY = 0.5;
@@ -14,21 +13,6 @@ interface SheetPair {
   status: SheetStatus;
   origIndex: number;
   modIndex: number;
-}
-
-/** Per sheet, the ids of its distinct rows that have cells. Equal rows of any sheet share an id. */
-function distinctRows(sheets: readonly SheetData[], opts: DiffOptions): Array<Set<number>> {
-  const packed = sheets.flatMap(({ rows }) => (rows.grid ? [{ grid: rows.grid, rows: ascending(rows.length) }] : []));
-  if (packed.length === sheets.length) return filledRowIds(packed, opts);
-  const signatures = new Interner();
-  return sheets.map(({ rows }) => {
-    const ids = new Set<number>();
-    for (let r = 0; r < rows.length; r++) {
-      const sig = rowSignature(rows.at(r), opts);
-      if (sig !== "") ids.add(signatures.id(sig));
-    }
-    return ids;
-  });
 }
 
 function jaccard(a: Set<number>, b: Set<number>): number {
@@ -41,7 +25,7 @@ function jaccard(a: Set<number>, b: Set<number>): number {
 }
 
 /** Pair sheets by exact name (1-to-1 even if duplicate names exist), then pair leftovers by content similarity (renames). */
-export function matchSheets(orig: SheetData[], mod: SheetData[], opts: DiffOptions): SheetPair[] {
+function matchSheets(orig: readonly PackedSheet[], mod: readonly PackedSheet[], opts: DiffOptions): SheetPair[] {
   const pairs: SheetPair[] = [];
   const modQueues = new Map<string, number[]>();
   mod.forEach((s, i) => {
@@ -67,7 +51,8 @@ export function matchSheets(orig: SheetData[], mod: SheetData[], opts: DiffOptio
   const modLeft = mod.map((_, i) => i).filter((i) => !modUsed.has(i));
 
   if (origLeft.length > 0 && modLeft.length > 0) {
-    const rows = distinctRows([...origLeft.map((i) => orig[i]!), ...modLeft.map((i) => mod[i]!)], opts);
+    const sheets = [...origLeft.map((i) => orig[i]!), ...modLeft.map((i) => mod[i]!)];
+    const rows = filledRowIds(sheets.map(({ grid }) => ({ grid, rows: ascending(grid.rowCount) })), opts);
     const rowsA = new Map(origLeft.map((i, k) => [i, rows[k]!]));
     const rowsB = new Map(modLeft.map((i, k) => [i, rows[origLeft.length + k]!]));
     const candidates: Array<{ o: number; m: number; score: number }> = [];
@@ -127,11 +112,12 @@ function addCounts(into: DiffCounts, c: DiffCounts): void {
   into.mergeChanges += c.mergeChanges;
 }
 
-export function diffWorkbooks(orig: WorkbookData, mod: WorkbookData, opts: DiffOptions): WorkbookDiff {
+export function diffWorkbooks(orig: PackedWorkbook, mod: PackedWorkbook, opts: DiffOptions): WorkbookDiff {
   const pairs = matchSheets(orig.sheets, mod.sheets, opts);
   const totals = { ...emptyCounts(), addedSheets: 0, removedSheets: 0, renamedSheets: 0 };
 
-  const sheets: SheetDiff[] = pairs.map((p) => {
+  const sheets: SheetDiff[] = [];
+  for (const p of pairs) {
     const a = p.origIndex === -1 ? null : orig.sheets[p.origIndex]!;
     const b = p.modIndex === -1 ? null : mod.sheets[p.modIndex]!;
     const content = diffSheetContents(a, b, opts, {
@@ -143,7 +129,7 @@ export function diffWorkbooks(orig: WorkbookData, mod: WorkbookData, opts: DiffO
     if (p.status === "added") totals.addedSheets++;
     if (p.status === "removed") totals.removedSheets++;
     if (p.status === "renamed") totals.renamedSheets++;
-    return {
+    sheets.push({
       status: p.status,
       origIndex: p.origIndex,
       modIndex: p.modIndex,
@@ -151,8 +137,8 @@ export function diffWorkbooks(orig: WorkbookData, mod: WorkbookData, opts: DiffO
       modName: b?.name ?? null,
       ...content,
       identical: p.status === "matched" && !hasDifferences(content.counts),
-    };
-  });
+    });
+  }
 
   return {
     sheets,

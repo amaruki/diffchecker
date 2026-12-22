@@ -10,7 +10,7 @@
  * rowPtr[r] .. rowPtr[r+1]-1, sorted by column.
  */
 import { displayDate, displayNumber, displayText, GENERAL_FORMAT, msToSerial, serialToMs, type CellFormat } from "./format";
-import type { AlignedRow, Cell, CellStatus, CellType, ChangeKind, Row, RowSource, RowStatus, SheetDiff, WorkbookData, WorkbookDiff } from "./types";
+import type { AlignedRow, CellStatus, CellType, ChangeKind, RowStatus, SheetDiff, WorkbookDiff } from "./types";
 
 /* ------------------------------------------------------------------- grids */
 
@@ -213,42 +213,6 @@ export function withFormulas(grid: PackedGrid, formulas: ReadonlyMap<number, str
   const column = new TextColumn();
   for (let i = 0; i < grid.cols.length; i++) column.push(formulas.get(i) ?? cellFormula(grid, i) ?? "");
   return { ...grid, formulaEnd: column.ends.toArray(), formula: column.toString() };
-}
-
-function decodeCell(grid: PackedGrid, i: number): Cell {
-  const { type, raw } = readRaw(grid, i);
-  const value = type === "n" ? Number(raw) : type === "b" ? raw === "true" : raw;
-  const formula = cellFormula(grid, i);
-  return formula === null ? { type, value } : { type, value, formula };
-}
-
-/** Rows of a packed grid as the diff engine reads them. Each access decodes one row, which the caller drops after use. */
-function packedRows(grid: PackedGrid): RowSource {
-  return {
-    length: grid.rowCount,
-    grid,
-    at(r) {
-      if (r < 0 || r >= grid.rowCount) return undefined;
-      const row: Row = [];
-      for (let i = grid.rowPtr[r]!; i < grid.rowPtr[r + 1]!; i++) row[grid.cols[i]!] = decodeCell(grid, i);
-      return row;
-    },
-  };
-}
-
-/** One cell of a row source. Decodes only that cell when the rows are packed. */
-export function cellAt(rows: RowSource, row: number, col: number): Cell | undefined {
-  if (!rows.grid) return rows.at(row)?.[col];
-  const i = cellIndex(rows.grid, row, col);
-  return i < 0 ? undefined : decodeCell(rows.grid, i);
-}
-
-/** A packed workbook in the shape the diff engine reads. Shares the packed data. */
-export function viewWorkbook(wb: PackedWorkbook): WorkbookData {
-  return {
-    fileName: wb.fileName,
-    sheets: wb.sheets.map(({ name, merges, grid }) => ({ name, merges, colCount: grid.colCount, rows: packedRows(grid) })),
-  };
 }
 
 /** A copy with its own typed arrays, for transfer to another thread while the source stays usable. */

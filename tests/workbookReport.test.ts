@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
-import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { CellCode, packWorkbookDiff } from "../src/core/pack";
-import { DEFAULT_OPTIONS, type DiffOptions, type WorkbookData } from "../src/core/types";
+import { DEFAULT_OPTIONS, type DiffOptions } from "../src/core/types";
 import { captureWorkbookReport } from "../src/core/workbookReport";
 import { decodeWorkbookReport, encodeWorkbookReport, isDiffOptions } from "../src/state/reportEncoding";
-import { book, fx, packWorkbook, sheet } from "./helpers";
+import { book, diffWorkbooks, fx, packWorkbook, sheet, type WorkbookData } from "./helpers";
 
 function report(original: WorkbookData, modified: WorkbookData) {
   const options: DiffOptions = {
