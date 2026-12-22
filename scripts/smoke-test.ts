@@ -369,6 +369,19 @@ try {
   await cdp.eval(`${editor}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
   await cdp.waitFor(`!${editor} && document.activeElement?.getAttribute('aria-describedby') === 'line-navigation'`, "Escape to close the editor");
 
+  // Declining a reset must keep both inputs, including edits to a file.
+  const reset = buttonNamed("New comparison");
+  const guarded = await cdp.eval<boolean>(`(() => {
+    const confirm = window.confirm;
+    let asked = false;
+    window.confirm = () => { asked = true; return false; };
+    try { (${reset}).click(); } finally { window.confirm = confirm; }
+    return asked;
+  })()`);
+  assert(guarded, "Ask before discarding edited text");
+  await cdp.clickRequired(`document.querySelector('button[aria-label="Edit original text"]')`, "reopen original editor");
+  await cdp.waitFor(`${editor}?.value.startsWith('x')`, "edited text survives cancelled reset");
+
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
   console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Rows set aside, Filter, Full view, Save/Report/Delete, Text/JSON, and Text editor verified with 0 errors.");
 } finally {
