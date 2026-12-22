@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { hiddenColumnsOf, setHiddenColumns } from "../src/core/hiddenColumns";
 import { DEFAULT_OPTIONS, type DiffOptions } from "../src/core/types";
-import { book, clone, PEOPLE, sheet } from "./helpers";
+import { book, clone, diffWorkbooks, PEOPLE, sheet } from "./helpers";
 
 const hide = (columns: number[], more: Partial<DiffOptions> = {}): DiffOptions => ({
   ...DEFAULT_OPTIONS,

@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { alignBySequence, type RowIds } from "../src/core/align";
-import { diffSheetContents } from "../src/core/diffSheet";
-import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { packWorkbookDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../src/core/pack";
 import { parseWorkbook } from "../src/core/parse";
-import { DEFAULT_OPTIONS, type Row } from "../src/core/types";
+import { DEFAULT_OPTIONS } from "../src/core/types";
 import { MAX_UNCOMPRESSED_BYTES, MAX_WORKBOOK_BYTES, WorkbookParseError } from "../src/core/xlsx/limits";
 import { captureWorkbookReport } from "../src/core/workbookReport";
 import { INITIAL_STATE, reducer, transition } from "../src/state/machine";
@@ -20,7 +18,7 @@ import { DEFAULT_TEXT_OPTIONS } from "../src/text/types";
 import { cellAddress, columnName, MAX_COLUMN_INDEX, parseColumnName } from "../src/ui/columns";
 import { lowerBound, upperBound } from "../src/ui/navigation";
 import { syncScroll } from "../src/ui/scrollSync";
-import { book, packSheet, packWorkbook, sheet } from "./helpers";
+import { book, diffSheetContents, diffWorkbooks, packSheet, packWorkbook, type Row, sheet } from "./helpers";
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
   const map = new Map(Object.entries(initial));
@@ -84,7 +82,7 @@ describe("parseWorkbook hardening", () => {
 });
 
 describe("spreadsheet diff correctness & DoS guards", () => {
-  test("rowSignature resists delimiter collisions across columns", () => {
+  test("row comparison resists delimiter collisions across columns", () => {
     const a = sheet("S", [["foo\u00021\u0001s:bar"]]);
     const b = sheet("S", [["foo", "bar"]]);
     const d = diffSheetContents(a, b, DEFAULT_OPTIONS);
@@ -99,7 +97,7 @@ describe("spreadsheet diff correctness & DoS guards", () => {
         row[16_383] = { type: "n", value: r + val };
         return row;
       });
-      return { name: "Wide", rows, colCount: 16_384, merges: [] };
+      return { name: "Wide", rows, merges: [] };
     };
     const start = performance.now();
     const a = makeWide(0);

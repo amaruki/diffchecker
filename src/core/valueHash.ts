@@ -25,10 +25,12 @@ export function hashValue(type: StoredType, raw: string, date1904: boolean, seed
   return addTextToHash(h, text, 0, text.length);
 }
 
-/** Per cell, a hash that equal values share under `opts`. Hashes compare only with hashes of the same seed. */
-export function hashValues(grid: PackedGrid, opts: TextFolding, seed: number): Int32Array<ArrayBuffer> {
+/**
+ * Sets hashes[from, to) to a hash per cell that equal values share under `opts`. Hashes compare
+ * only with hashes of the same seed.
+ */
+export function hashCells(grid: PackedGrid, opts: TextFolding, seed: number, hashes: Int32Array, from: number, to: number): void {
   const { raw, rawEnd, types } = grid;
-  const hashes = new Int32Array(types.length);
   const foldsText = opts.ignoreCase || opts.trimWhitespace;
   // Most cells hash as stored. This loop is hashValue for them, without a string per cell.
   const typeHashes = STORED_TYPES.map((type) => seedOfType(seed, type));
@@ -36,12 +38,11 @@ export function hashValues(grid: PackedGrid, opts: TextFolding, seed: number): I
     if (type === "n") return MAX_CANONICAL_CHARS;
     return type === "dateSerial" || type === "dateIso" || (type === "s" && foldsText) ? -1 : Infinity;
   });
-  let start = 0;
-  for (let i = 0; i < hashes.length; i++) {
+  let start = from === 0 ? 0 : rawEnd[from - 1]!;
+  for (let i = from; i < to; i++) {
     const end = rawEnd[i]!;
     const type = types[i]!;
     hashes[i] = end - start <= maxPlainChars[type]! ? addTextToHash(typeHashes[type]!, raw, start, end) : hashValue(STORED_TYPES[type]!, raw.slice(start, end), grid.date1904, seed, opts);
     start = end;
   }
-  return hashes;
 }

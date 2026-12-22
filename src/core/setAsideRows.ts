@@ -1,6 +1,5 @@
-import { utils } from "xlsx";
 import { ascending } from "./ascending";
-import type { SetAsideRows, SheetData, WorkbookSide } from "./types";
+import type { SetAsideRows, WorkbookSide } from "./types";
 
 const NONE: readonly number[] = [];
 
@@ -24,31 +23,10 @@ export function swapSetAsideSides(list: readonly SetAsideRows[]): SetAsideRows[]
   return list.map((entry) => ({ ...entry, side: entry.side === "original" ? "modified" : "original" }));
 }
 
-export interface ReducedSheet {
-  sheet: SheetData;
-  /** Row index in the full sheet of each row in the reduced one. */
-  fullIndex: Int32Array;
-}
-
-/**
- * The sheet with the rows taken out and the rows below moved up, so they can match again.
- * A merge goes with them only when it covers rows that are set aside alone.
- */
-export function withoutRows(sheet: SheetData, setAside: readonly number[]): ReducedSheet {
-  if (setAside.length === 0) return { sheet, fullIndex: ascending(sheet.rows.length) };
+/** The rows that stay, ascending. The rows below a gap move up, so they can match again. */
+export function remainingRows(rowCount: number, setAside: readonly number[]): Int32Array {
+  const rows = ascending(rowCount);
+  if (setAside.length === 0) return rows;
   const removed = new Set(setAside);
-  const { rows } = sheet;
-  const kept = ascending(rows.length).filter((r) => !removed.has(r));
-  return {
-    sheet: {
-      ...sheet,
-      rows: { length: kept.length, at: (index) => (index < kept.length ? rows.at(kept[index]!) : undefined) },
-      merges: sheet.merges.filter((range) => {
-        const { s, e } = utils.decode_range(range);
-        for (let r = s.r; r <= e.r; r++) if (!removed.has(r)) return true;
-        return false;
-      }),
-    },
-    fullIndex: kept,
-  };
+  return rows.filter((r) => !removed.has(r));
 }

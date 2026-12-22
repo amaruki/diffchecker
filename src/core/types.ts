@@ -3,44 +3,8 @@
  * Workbooks and results cross threads in the packed encodings of pack.ts.
  */
 
-import type { PackedGrid } from "./pack";
-
 /** s = string, n = number, b = boolean, d = date, e = error. */
 export type CellType = "s" | "n" | "b" | "d" | "e";
-
-/** A cell as the diff engine compares it. Display text belongs to the packed grid. */
-export interface Cell {
-  type: CellType;
-  /** Raw value. Dates are ISO-8601 strings and errors are their code, e.g. "#N/A". */
-  value: string | number | boolean;
-  /** Formula without the leading "=". Absent for constant cells. */
-  formula?: string;
-}
-
-/** A row is a sparse array indexed by 0-based column. Holes mean "no cell". */
-export type Row = Array<Cell | undefined>;
-
-/** Rows by 0-based row number (row 0 = Excel row 1). A plain Row[] satisfies this, and so does a packed grid. */
-export interface RowSource {
-  readonly length: number;
-  at(index: number): Row | undefined;
-  /** Set when row N of this source is row N of a packed grid, so a reader can skip decoding whole rows. */
-  readonly grid?: PackedGrid;
-}
-
-export interface SheetData {
-  name: string;
-  rows: RowSource;
-  /** Number of columns in the used range (max column index + 1). */
-  colCount: number;
-  /** Merged ranges in A1 notation, e.g. "A1:C1". Sorted. */
-  merges: string[];
-}
-
-export interface WorkbookData {
-  fileName: string;
-  sheets: SheetData[];
-}
 
 /* ------------------------------------------------------------------ options */
 
@@ -112,7 +76,7 @@ export interface CellDiff {
 
 /**
  * One line of the side-by-side view. `orig` / `mod` are row indexes into the
- * respective SheetData.rows, or -1 when the row exists on one side only.
+ * respective sheets, or -1 when the row exists on one side only.
  */
 export interface AlignedRow {
   orig: number;

@@ -6,7 +6,7 @@
 import { diffWorkbooks } from "../core/diffWorkbook";
 import { filterRows } from "../core/filterRows";
 import { HASH_SEED } from "../core/idTable";
-import { copyWorkbook, diffTransferables, packWorkbookDiff, viewWorkbook, workbookTransferables, type PackedGrid, type PackedWorkbook } from "../core/pack";
+import { copyWorkbook, diffTransferables, packWorkbookDiff, workbookTransferables, type PackedGrid, type PackedWorkbook } from "../core/pack";
 import { searchGrid } from "../core/searchGrid";
 import { messageOf, parseFile } from "./parseFile";
 import { parseFileInHelper, suitsHelper } from "./parseHelper";
@@ -61,7 +61,7 @@ function handleDiff(req: Extract<WorkerRequest, { type: "diff" }>): void {
     return;
   }
   try {
-    const diff = packWorkbookDiff(diffWorkbooks(viewWorkbook(original), viewWorkbook(modified), req.options));
+    const diff = packWorkbookDiff(diffWorkbooks(original, modified, req.options));
     reply({ type: "diffed", id: req.id, diff, diffMs: performance.now() - started }, diffTransferables(diff));
   } catch (err) {
     reply({ type: "diff-error", id: req.id, message: messageOf(err) });

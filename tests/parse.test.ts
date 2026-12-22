@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { utils, write } from "xlsx";
 import { diffWorkbooks } from "../src/core/diffWorkbook";
-import { viewWorkbook } from "../src/core/pack";
+import { cellIndex, readCell } from "../src/core/pack";
 import { parseWorkbook } from "../src/core/parse";
 import { DEFAULT_OPTIONS } from "../src/core/types";
 import { WorkbookParseError } from "../src/core/xlsx/limits";
@@ -31,24 +31,23 @@ describe("parseWorkbook", () => {
       },
       { Data: ["A3:C3"] },
     );
-    const wb = viewWorkbook(await parseWorkbook(buf, "t.xlsx"));
+    const wb = await parseWorkbook(buf, "t.xlsx");
     expect(wb.sheets.map((s) => s.name)).toEqual(["Data", "Empty"]);
-    const header = wb.sheets[0]!.rows.at(0);
-    const row = wb.sheets[0]!.rows.at(1);
-    expect(header![0]).toMatchObject({ type: "s", value: "Name" });
-    expect(row![1]).toMatchObject({ type: "n", value: 2 });
-    expect(row![3]).toMatchObject({ type: "n", value: 7, formula: "B2*C2" });
-    expect(row![4]!.type).toBe("d");
-    expect(typeof row![4]!.value).toBe("string");
-    expect(row![5]).toMatchObject({ type: "b", value: true });
+    const { grid } = wb.sheets[0]!;
+    const cell = (row: number, col: number) => readCell(grid, cellIndex(grid, row, col));
+    expect(cell(0, 0)).toMatchObject({ type: "s", raw: "Name" });
+    expect(cell(1, 1)).toMatchObject({ type: "n", raw: "2" });
+    expect(cell(1, 3)).toMatchObject({ type: "n", raw: "7", formula: "B2*C2" });
+    expect(cell(1, 4)).toMatchObject({ type: "d", raw: "2024-01-15T00:00:00.000Z" });
+    expect(cell(1, 5)).toMatchObject({ type: "b", raw: "true" });
     expect(wb.sheets[0]!.merges).toEqual(["A3:C3"]);
-    expect(wb.sheets[0]!.colCount).toBe(6);
-    expect(wb.sheets[1]!.rows.length).toBe(0);
+    expect(grid.colCount).toBe(6);
+    expect(wb.sheets[1]!.grid.rowCount).toBe(0);
   });
 
   test("the same file parsed twice is identical", async () => {
     const buf = xlsxBuffer({ S: [["a", 1], ["b", 2]] });
-    const d = diffWorkbooks(viewWorkbook(await parseWorkbook(buf, "a")), viewWorkbook(await parseWorkbook(buf.slice(0), "b")), DEFAULT_OPTIONS);
+    const d = diffWorkbooks(await parseWorkbook(buf, "a"), await parseWorkbook(buf.slice(0), "b"), DEFAULT_OPTIONS);
     expect(d.identical).toBe(true);
   });
 
@@ -68,7 +67,7 @@ describe("parseWorkbook", () => {
   });
 
   test("bundled sample pair parses and differs", async () => {
-    const load = async (p: string) => viewWorkbook(await parseWorkbook(await Bun.file(p).arrayBuffer(), p));
+    const load = async (p: string) => parseWorkbook(await Bun.file(p).arrayBuffer(), p);
     const a = await load("samples/original.xlsx");
     const b = await load("samples/modified.xlsx");
     const d = diffWorkbooks(a, b, DEFAULT_OPTIONS);

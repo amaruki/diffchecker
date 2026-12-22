@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { packWorkbookDiff } from "../src/core/pack";
 import { DEFAULT_OPTIONS } from "../src/core/types";
 import { onlyChangedColumns } from "../src/ui/changedColumns";
 import { headerText } from "../src/ui/columns";
 import { columnOffsets, columnWidths } from "../src/ui/columnWidths";
-import { book, packSheet, sheet, type Literal } from "./helpers";
+import { book, diffWorkbooks, type Literal, packSheet, sheet } from "./helpers";
 
 function compare(a: Literal[][], b: Literal[][]) {
   const [left, right] = [sheet("S", a), sheet("S", b)];

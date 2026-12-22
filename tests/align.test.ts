@@ -74,12 +74,22 @@ describe("alignByIndex", () => {
 
 describe("alignByKey", () => {
   test("removed rows appear near their original position", () => {
-    const a = ["k1", "k2", "k3"].map((key, index) => ({ index, key }));
-    const b = ["k1", "k3"].map((key, index) => ({ index, key }));
-    expect(alignByKey(a, b).map((p) => [p.orig, p.mod])).toEqual([
+    const keys = new Interner();
+    expect(alignByKey(refs(keys, ["k1", "k2", "k3"]), refs(keys, ["k1", "k3"])).map((p) => [p.orig, p.mod])).toEqual([
       [0, 0],
       [1, -1],
       [2, 1],
+    ]);
+  });
+
+  test("the first of several equal keys pairs with the first, and the rest stay in order", () => {
+    const keys = new Interner();
+    expect(alignByKey(refs(keys, ["x", "y", "x", "x"]), refs(keys, ["x", "new", "x", "y"])).map((p) => [p.orig, p.mod])).toEqual([
+      [0, 0],
+      [-1, 1],
+      [2, 2],
+      [1, 3],
+      [3, -1],
     ]);
   });
 });

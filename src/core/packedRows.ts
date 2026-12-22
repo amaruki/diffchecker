@@ -1,16 +1,30 @@
 import { cellDiff, changeKind } from "./cellDiff";
-import { serialToMs } from "./format";
 import { addTextToHash, addToHash, HASH_SEED, IdTable, isSameText } from "./idTable";
-import { canonicalNumber, normalizeFormula, normalizeText, type NormalizeOptions } from "./normalize";
-import { cellFormula, cellRaw, cellType, isDateSerial, rawValue, type PackedGrid } from "./pack";
-import type { RowComparison } from "./rowComparison";
-import type { CellDiff, DiffOptions } from "./types";
-import { hashValues } from "./valueHash";
+import { canonicalNumber, normalizeFormula, normalizeText, type TextFolding } from "./normalize";
+import { cellFormula, cellIndex, cellRaw, cellType, rawValue, type PackedGrid } from "./pack";
+import type { CellDiff, DiffOptions, WorkbookSide } from "./types";
+import { hashCells } from "./valueHash";
 
 /**
- * Compares rows in the packed grids themselves. It applies the rules of normalize.ts without a
- * string per row, and tests/packedRows.test.ts checks that both give the same result.
+ * Compares rows in the packed grids themselves, without a string per row. The rules for cells are
+ * here and in normalize.ts. valueHash.ts must give equal values equal hashes under these rules.
  */
+
+/** How the rows of one sheet pair compare under the active options. A row is a position in GridRows. */
+export interface RowComparison {
+  /** Per row, a number that equal rows of either side share. */
+  originalIds: Int32Array;
+  modifiedIds: Int32Array;
+  /** False when no cell of the row takes part in the comparison. */
+  hasCells(side: WorkbookSide, row: number): boolean;
+  /** Value of the key column, for matching rows by key; "" without one. A hidden key column still counts. */
+  keyOf(side: WorkbookSide, row: number): string;
+  /** Every compared cell of a row that exists on one side only. */
+  addedCells(modifiedRow: number): CellDiff[];
+  removedCells(originalRow: number): CellDiff[];
+  /** The cells that differ between two paired rows, by ascending column. */
+  changedCells(originalRow: number, modifiedRow: number): CellDiff[];
+}
 
 /** The rows of a packed grid that take part in a comparison. */
 export interface GridRows {
@@ -29,18 +43,27 @@ function isSameRaw(a: PackedGrid, i: number, b: PackedGrid, j: number): boolean 
   return isSameText(a.raw, startOf(a.rawEnd, i), a.rawEnd[i]!, b.raw, startOf(b.rawEnd, j), b.rawEnd[j]!);
 }
 
+type HashesByGrid = ReadonlyMap<PackedGrid, Int32Array>;
+
 /** Hashing every value is most of the work of a comparison, and most option changes do not affect it. */
-const valueHashes = new WeakMap<PackedGrid, { folding: string; hashes: Int32Array }>();
+const foldedHashes = new WeakMap<PackedGrid, { folding: string; hashes: Int32Array }>();
 
 /** Per cell, a hash that equal values share. */
-function valueHashesOf(grid: PackedGrid, opts: NormalizeOptions): Int32Array {
-  if (!opts.ignoreCase && !opts.trimWhitespace && grid.valueHashes?.seed === HASH_SEED) return grid.valueHashes.hashes;
+function hashesOf(lists: readonly GridRows[], opts: TextFolding): HashesByGrid {
+  const byGrid = new Map<PackedGrid, Int32Array>();
   const folding = `${opts.ignoreCase}:${opts.trimWhitespace}`;
-  const cached = valueHashes.get(grid);
-  if (cached?.folding === folding) return cached.hashes;
-  const hashes = hashValues(grid, opts, HASH_SEED);
-  valueHashes.set(grid, { folding, hashes });
-  return hashes;
+  for (const { grid } of lists) {
+    const isParsed = !opts.ignoreCase && !opts.trimWhitespace && grid.valueHashes?.seed === HASH_SEED;
+    const cached = foldedHashes.get(grid);
+    let hashes = isParsed ? grid.valueHashes!.hashes : cached?.folding === folding ? cached.hashes : null;
+    if (!hashes) {
+      hashes = new Int32Array(grid.cols.length);
+      hashCells(grid, opts, HASH_SEED, hashes, 0, hashes.length);
+      foldedHashes.set(grid, { folding, hashes });
+    }
+    byGrid.set(grid, hashes);
+  }
+  return byGrid;
 }
 
 /* -------------------------------------------------------------------- rules */
@@ -48,6 +71,7 @@ function valueHashesOf(grid: PackedGrid, opts: NormalizeOptions): Int32Array {
 interface RowRules {
   /** The first cell at or after `i` that takes part in the comparison, or `end`. */
   nextCell(grid: PackedGrid, i: number, end: number): number;
+  keyOf(grid: PackedGrid, row: number): string;
   /** `i` and `j` are cells of the same column. */
   isSameCell(a: PackedGrid, i: number, b: PackedGrid, j: number): boolean;
   isSameFormula(a: PackedGrid, i: number, b: PackedGrid, j: number): boolean;
@@ -56,15 +80,25 @@ interface RowRules {
   hashRow(grid: PackedGrid, row: number): number;
 }
 
-function rowRules(opts: DiffOptions, hiddenColumns: readonly number[]): RowRules {
-  const foldsText = opts.ignoreCase || opts.trimWhitespace;
+function rowRules(opts: DiffOptions, hiddenColumns: readonly number[], valueHashes: HashesByGrid): RowRules {
   const hidden = new Set(hiddenColumns);
   const comparesFormulas = (grid: PackedGrid): boolean => opts.compareMode === "formulas" && grid.formula !== "";
   const includesAll = hidden.size === 0 && !opts.ignoreEmpty;
 
+  /** What decides whether two values of one type are equal. A date is the same moment however it is stored. */
+  const valueText = (grid: PackedGrid, i: number): string => {
+    switch (cellType(grid, i)) {
+      case "s":
+        return normalizeText(cellRaw(grid, i), opts);
+      case "n":
+        return canonicalNumber(Number(cellRaw(grid, i)));
+      default:
+        return rawValue(grid, i);
+    }
+  };
   const isEmptyText = (grid: PackedGrid, i: number): boolean => {
     if (cellType(grid, i) !== "s" || hasFormula(grid, i)) return false;
-    return startOf(grid.rawEnd, i) === grid.rawEnd[i] || (opts.trimWhitespace && normalizeText(cellRaw(grid, i), opts) === "");
+    return startOf(grid.rawEnd, i) === grid.rawEnd[i] || (opts.trimWhitespace && valueText(grid, i) === "");
   };
   const isLeftOut = (grid: PackedGrid, i: number): boolean => hidden.has(grid.cols[i]!) || (opts.ignoreEmpty && isEmptyText(grid, i));
   const nextCell = (grid: PackedGrid, i: number, end: number): number => {
@@ -85,18 +119,10 @@ function rowRules(opts: DiffOptions, hiddenColumns: readonly number[]): RowRules
 
   const isSameValue = (a: PackedGrid, i: number, b: PackedGrid, j: number): boolean => {
     // Equal values have equal hashes, so most different values end here.
-    if (valueHashesOf(a, opts)[i] !== valueHashesOf(b, opts)[j]) return false;
-    const type = cellType(a, i);
-    if (type !== cellType(b, j)) return false;
-    if (type === "d") {
-      if (isDateSerial(a, i) && isDateSerial(b, j)) {
-        return serialToMs(Number(cellRaw(a, i)), a.date1904) === serialToMs(Number(cellRaw(b, j)), b.date1904);
-      }
-      return rawValue(a, i) === rawValue(b, j);
-    }
-    if (isSameRaw(a, i, b, j)) return true;
-    if (type === "s") return foldsText && normalizeText(cellRaw(a, i), opts) === normalizeText(cellRaw(b, j), opts);
-    return type === "n" && canonicalNumber(Number(cellRaw(a, i))) === canonicalNumber(Number(cellRaw(b, j)));
+    if (valueHashes.get(a)![i] !== valueHashes.get(b)![j]) return false;
+    if (cellType(a, i) !== cellType(b, j)) return false;
+    if (a.types[i] === b.types[j] && a.date1904 === b.date1904 && isSameRaw(a, i, b, j)) return true;
+    return valueText(a, i) === valueText(b, j);
   };
 
   const isSameCell = (a: PackedGrid, i: number, b: PackedGrid, j: number): boolean => {
@@ -124,6 +150,10 @@ function rowRules(opts: DiffOptions, hiddenColumns: readonly number[]): RowRules
 
   return {
     nextCell,
+    keyOf(grid, row) {
+      const i = cellIndex(grid, row, opts.keyColumn);
+      return i < 0 || (opts.ignoreEmpty && isEmptyText(grid, i)) ? "" : `${cellType(grid, i)}:${valueText(grid, i)}`;
+    },
     isSameCell,
     isSameFormula,
     isSameValue,
@@ -142,7 +172,7 @@ function rowRules(opts: DiffOptions, hiddenColumns: readonly number[]): RowRules
     },
     hashRow(grid, row) {
       const { cols } = grid;
-      const hashes = valueHashesOf(grid, opts);
+      const hashes = valueHashes.get(grid)!;
       const byFormula = comparesFormulas(grid);
       const end = grid.rowPtr[row + 1]!;
       let h = HASH_SEED;
@@ -163,22 +193,24 @@ function idsOfRows(lists: readonly GridRows[], rules: RowRules): Int32Array[] {
   const listOf = new Uint32Array(total);
   const rowOf = new Int32Array(total);
   const table = new IdTable(total, (x, y) => rules.isSameRow(lists[listOf[x]!]!.grid, rowOf[x]!, lists[listOf[y]!]!.grid, rowOf[y]!));
+  const result: Int32Array[] = [];
   let item = 0;
-  return lists.map(({ grid, rows }, list) => {
+  for (const [list, { grid, rows }] of lists.entries()) {
     const ids = new Int32Array(rows.length);
     for (let r = 0; r < ids.length; r++, item++) {
       listOf[item] = list;
       rowOf[item] = rows[r]!;
       ids[r] = table.id(rules.hashRow(grid, rows[r]!), item);
     }
-    return ids;
-  });
+    result.push(ids);
+  }
+  return result;
 }
 
 /** Per list, the ids of its rows that hold at least one compared cell. */
 export function filledRowIds(lists: readonly GridRows[], opts: DiffOptions): Array<Set<number>> {
-  const rules = rowRules(opts, []);
-  return idsOfRows(lists, rules).map((ids, list) => {
+  const rules = rowRules(opts, [], hashesOf(lists, opts));
+  return (idsOfRows(lists, rules)).map((ids, list) => {
     const { grid, rows } = lists[list]!;
     const filled = new Set<number>();
     for (let r = 0; r < ids.length; r++) {
@@ -198,11 +230,12 @@ export function comparePackedRows(
   opts: DiffOptions,
   hiddenColumns: readonly number[],
 ): RowComparison {
-  const rules = rowRules(opts, hiddenColumns);
-  const { nextCell, isSameCell, isSameFormula, isSameValue } = rules;
   const present = [original, modified].filter((list) => list !== null);
+  const rules = rowRules(opts, hiddenColumns, hashesOf(present, opts));
+  const { nextCell, isSameCell, isSameFormula, isSameValue } = rules;
   const ids = idsOfRows(present, rules);
 
+  const listOf = (side: WorkbookSide): GridRows => (side === "original" ? original : modified)!;
   const cellsOf = ({ grid, rows }: GridRows, position: number, status: "added" | "removed"): CellDiff[] => {
     const cells: CellDiff[] = [];
     const row = rows[position]!;
@@ -214,8 +247,12 @@ export function comparePackedRows(
   return {
     originalIds: original ? ids[0]! : NO_ROWS,
     modifiedIds: modified ? ids[ids.length - 1]! : NO_ROWS,
+    keyOf(side, position) {
+      const { grid, rows } = listOf(side);
+      return rules.keyOf(grid, rows[position]!);
+    },
     hasCells(side, position) {
-      const { grid, rows } = (side === "original" ? original : modified)!;
+      const { grid, rows } = listOf(side);
       const row = rows[position]!;
       const end = grid.rowPtr[row + 1]!;
       return nextCell(grid, grid.rowPtr[row]!, end) < end;
