@@ -315,13 +315,14 @@ try {
   await cdp.clickRequired(`[...document.querySelectorAll('button')].find(b => /1 set aside/.test(b.textContent || ''))`, "Rows button");
   await cdp.clickRequired(buttonNamed("Select all"), "Select all rows button");
   await cdp.clickRequired(buttonNamed("Put back 1 row"), "Put back button");
-  await cdp.waitFor(`!document.body.innerText.includes('1 set aside') && ${comparisonDone}`, "row restored");
+  await cdp.waitFor(`!document.body.innerText.includes('1 set aside') && ${comparisonDone} && ${jump}?.value === '1'`, "row restored and first difference selected");
   await goToStart();
   await cdp.waitFor(`${firstRowNumber}?.textContent === '1' && !document.body.innerText.includes('1 set aside')`, "row 1 back in the grid");
 
+  // Opening the filter can move the virtualized first cell out of the DOM.
+  const firstCell = await cdp.eval<string>(`document.querySelector('[data-k="0"][data-c="0"]').textContent`);
   await cdp.clickRequired(buttonNamed("Filter"), "Filter button");
   await cdp.waitFor(`document.querySelector('input[aria-label="Value"]')`, "filter value field");
-  const firstCell = await cdp.eval<string>(`document.querySelector('[data-k="0"][data-c="0"]').textContent`);
   await cdp.eval(`(() => {
     const input = document.querySelector('input[aria-label="Value"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(firstCell)});
