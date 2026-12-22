@@ -8,6 +8,7 @@ import { filterRows } from "../core/filterRows";
 import { HASH_SEED } from "../core/idTable";
 import { copyWorkbook, diffTransferables, packWorkbookDiff, workbookTransferables, type PackedGrid, type PackedWorkbook } from "../core/pack";
 import { searchGrid } from "../core/searchGrid";
+import { runWithPauses } from "../core/steps";
 import { messageOf, parseFile } from "./parseFile";
 import { parseFileInHelper, suitsHelper } from "./parseHelper";
 import type { QueryResponse, Side, WorkerRequest, WorkerResponse } from "./protocol";
@@ -23,12 +24,14 @@ type LoadRequest = Extract<WorkerRequest, { type: "load" }>;
 
 const reportPercent = ({ id, side }: LoadRequest) => (percent: number) => reply({ type: "load-progress", id, side, percent });
 
-/** Loads that have arrived and are not finished. */
-let openLoads = 0;
+/** Requests that change the loaded workbooks, have arrived and are not finished. */
+let openChanges = 0;
+/** Counts the requests that make every earlier comparison useless: the main thread ignores its result. */
+let comparisonVersion = 0;
 
 /** Start parsing now on a second thread when another file occupies this one. Null when the file must wait its turn. */
 function parseAhead(req: LoadRequest): Promise<PackedWorkbook> | null {
-  if (openLoads === 0 || !suitsHelper(req)) return null;
+  if (openChanges === 0 || !suitsHelper(req)) return null;
   const parsing = parseFileInHelper({ fileName: req.fileName, buffer: req.buffer, hashSeed: HASH_SEED }, reportPercent(req));
   // handleLoad reports a failure when the queue reaches it; until then the rejection would count as unhandled.
   parsing.catch(() => {});
@@ -53,7 +56,7 @@ async function handleLoad(req: LoadRequest, ahead: Promise<PackedWorkbook> | nul
   }
 }
 
-function handleDiff(req: Extract<WorkerRequest, { type: "diff" }>): void {
+async function handleDiff(req: Extract<WorkerRequest, { type: "diff" }>, version: number): Promise<void> {
   const started = performance.now();
   const { original, modified } = books;
   if (!original || !modified) {
@@ -61,7 +64,9 @@ function handleDiff(req: Extract<WorkerRequest, { type: "diff" }>): void {
     return;
   }
   try {
-    const diff = packWorkbookDiff(diffWorkbooks(original, modified, req.options));
+    const run = await runWithPauses(diffWorkbooks(original, modified, req.options), () => version !== comparisonVersion);
+    if (!run) return;
+    const diff = packWorkbookDiff(run.value);
     reply({ type: "diffed", id: req.id, diff, diffMs: performance.now() - started }, diffTransferables(diff));
   } catch (err) {
     reply({ type: "diff-error", id: req.id, message: messageOf(err) });
@@ -101,29 +106,8 @@ function handleSwap(): void {
   if (!books.modified) delete books.modified;
 }
 
-/** Every request except "load", which has its own steps on arrival. */
-function handle(req: Exclude<WorkerRequest, LoadRequest>): void {
-  switch (req.type) {
-    case "clear":
-      delete books[req.side];
-      break;
-    case "diff":
-      handleDiff(req);
-      break;
-    case "search":
-      handleSearch(req);
-      break;
-    case "filter":
-      handleFilter(req);
-      break;
-    case "swap":
-      handleSwap();
-      break;
-  }
-}
-
 /**
- * Parsing is asynchronous, so requests queue: "clear", "swap" and "diff" rely on every earlier
+ * Parsing and comparing pause, so requests queue: "clear", "swap" and "diff" rely on every earlier
  * load being finished. A file parsed ahead on the second thread still takes effect in this order.
  */
 let queue: Promise<void> = Promise.resolve();
@@ -133,13 +117,51 @@ function enqueue(task: () => void | Promise<void>): void {
   queue = queue.then(task).catch(reportError);
 }
 
+/** Queue a task that changes the loaded workbooks. The comparison in progress stops at its next pause. */
+function enqueueChange(task: () => void | Promise<void>): void {
+  comparisonVersion++;
+  openChanges++;
+  enqueue(async () => {
+    try {
+      await task();
+    } finally {
+      openChanges--;
+    }
+  });
+}
+
+/** A search or filter only reads the workbooks, so it runs during a comparison, at a pause. */
+function runQuery(task: () => void): void {
+  if (openChanges === 0) task();
+  else enqueue(task);
+}
+
 scope.onmessage = ({ data: req }: MessageEvent<WorkerRequest>) => {
-  if (req.type !== "load") {
-    enqueue(() => handle(req));
-    return;
+  switch (req.type) {
+    case "load": {
+      const arrived = performance.now();
+      const ahead = parseAhead(req);
+      enqueueChange(() => handleLoad(req, ahead, arrived));
+      break;
+    }
+    case "clear":
+      enqueueChange(() => {
+        delete books[req.side];
+      });
+      break;
+    case "swap":
+      enqueueChange(handleSwap);
+      break;
+    case "diff": {
+      const version = ++comparisonVersion;
+      enqueue(() => handleDiff(req, version));
+      break;
+    }
+    case "search":
+      runQuery(() => handleSearch(req));
+      break;
+    case "filter":
+      runQuery(() => handleFilter(req));
+      break;
   }
-  const arrived = performance.now();
-  const ahead = parseAhead(req);
-  openLoads++;
-  enqueue(() => handleLoad(req, ahead, arrived).finally(() => openLoads--));
 };

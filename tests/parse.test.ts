@@ -5,6 +5,7 @@ import { cellIndex, readCell } from "../src/core/pack";
 import { parseWorkbook } from "../src/core/parse";
 import { DEFAULT_OPTIONS } from "../src/core/types";
 import { WorkbookParseError } from "../src/core/xlsx/limits";
+import { finish } from "./helpers";
 
 function xlsxBuffer(sheets: Record<string, unknown[][]>, merges: Record<string, string[]> = {}): ArrayBuffer {
   const wb = utils.book_new();
@@ -47,7 +48,7 @@ describe("parseWorkbook", () => {
 
   test("the same file parsed twice is identical", async () => {
     const buf = xlsxBuffer({ S: [["a", 1], ["b", 2]] });
-    const d = diffWorkbooks(await parseWorkbook(buf, "a"), await parseWorkbook(buf.slice(0), "b"), DEFAULT_OPTIONS);
+    const d = finish(diffWorkbooks(await parseWorkbook(buf, "a"), await parseWorkbook(buf.slice(0), "b"), DEFAULT_OPTIONS));
     expect(d.identical).toBe(true);
   });
 
@@ -70,10 +71,10 @@ describe("parseWorkbook", () => {
     const load = async (p: string) => parseWorkbook(await Bun.file(p).arrayBuffer(), p);
     const a = await load("samples/original.xlsx");
     const b = await load("samples/modified.xlsx");
-    const d = diffWorkbooks(a, b, DEFAULT_OPTIONS);
+    const d = finish(diffWorkbooks(a, b, DEFAULT_OPTIONS));
     expect(d.identical).toBe(false);
     expect(d.totals).toMatchObject({ addedSheets: 1, removedSheets: 1, renamedSheets: 1 });
     expect(d.sheetOrderChanged).toBe(true);
-    expect(diffWorkbooks(a, a, DEFAULT_OPTIONS).identical).toBe(true);
+    expect(finish(diffWorkbooks(a, a, DEFAULT_OPTIONS)).identical).toBe(true);
   });
 });

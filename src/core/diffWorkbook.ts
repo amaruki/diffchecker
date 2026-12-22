@@ -4,6 +4,7 @@ import { hiddenColumnsOf } from "./hiddenColumns";
 import type { PackedSheet, PackedWorkbook } from "./pack";
 import { filledRowIds } from "./packedRows";
 import { setAsideRowsOf } from "./setAsideRows";
+import type { Steps } from "./steps";
 import type { DiffCounts, DiffOptions, SheetDiff, SheetStatus, WorkbookDiff } from "./types";
 
 /** Minimum Jaccard similarity of the distinct rows for two unmatched sheets to count as a rename. */
@@ -25,7 +26,7 @@ function jaccard(a: Set<number>, b: Set<number>): number {
 }
 
 /** Pair sheets by exact name (1-to-1 even if duplicate names exist), then pair leftovers by content similarity (renames). */
-function matchSheets(orig: readonly PackedSheet[], mod: readonly PackedSheet[], opts: DiffOptions): SheetPair[] {
+function* matchSheets(orig: readonly PackedSheet[], mod: readonly PackedSheet[], opts: DiffOptions): Steps<SheetPair[]> {
   const pairs: SheetPair[] = [];
   const modQueues = new Map<string, number[]>();
   mod.forEach((s, i) => {
@@ -52,7 +53,7 @@ function matchSheets(orig: readonly PackedSheet[], mod: readonly PackedSheet[], 
 
   if (origLeft.length > 0 && modLeft.length > 0) {
     const sheets = [...origLeft.map((i) => orig[i]!), ...modLeft.map((i) => mod[i]!)];
-    const rows = filledRowIds(sheets.map(({ grid }) => ({ grid, rows: ascending(grid.rowCount) })), opts);
+    const rows = yield* filledRowIds(sheets.map(({ grid }) => ({ grid, rows: ascending(grid.rowCount) })), opts);
     const rowsA = new Map(origLeft.map((i, k) => [i, rows[k]!]));
     const rowsB = new Map(modLeft.map((i, k) => [i, rows[origLeft.length + k]!]));
     const candidates: Array<{ o: number; m: number; score: number }> = [];
@@ -112,15 +113,15 @@ function addCounts(into: DiffCounts, c: DiffCounts): void {
   into.mergeChanges += c.mergeChanges;
 }
 
-export function diffWorkbooks(orig: PackedWorkbook, mod: PackedWorkbook, opts: DiffOptions): WorkbookDiff {
-  const pairs = matchSheets(orig.sheets, mod.sheets, opts);
+export function* diffWorkbooks(orig: PackedWorkbook, mod: PackedWorkbook, opts: DiffOptions): Steps<WorkbookDiff> {
+  const pairs = yield* matchSheets(orig.sheets, mod.sheets, opts);
   const totals = { ...emptyCounts(), addedSheets: 0, removedSheets: 0, renamedSheets: 0 };
 
   const sheets: SheetDiff[] = [];
   for (const p of pairs) {
     const a = p.origIndex === -1 ? null : orig.sheets[p.origIndex]!;
     const b = p.modIndex === -1 ? null : mod.sheets[p.modIndex]!;
-    const content = diffSheetContents(a, b, opts, {
+    const content = yield* diffSheetContents(a, b, opts, {
       columns: hiddenColumnsOf(opts.hiddenColumns, a?.name ?? null, b?.name ?? null),
       originalRows: setAsideRowsOf(opts.setAsideRows, "original", a?.name ?? null),
       modifiedRows: setAsideRowsOf(opts.setAsideRows, "modified", b?.name ?? null),

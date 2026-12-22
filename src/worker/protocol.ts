@@ -30,7 +30,10 @@ export interface SheetRowMasks {
   modified: Uint8Array;
 }
 
-/** Main thread → worker. `id` correlates the response; the main thread ignores stale ids. */
+/**
+ * Main thread → worker. `id` correlates the response; the main thread ignores stale ids. A "diff" has
+ * no response when a later "diff", "load", "clear" or "swap" arrives before it ends.
+ */
 export type WorkerRequest =
   | { type: "load"; id: number; side: Side; fileName: string; buffer: ArrayBuffer }
   | { type: "clear"; side: Side }

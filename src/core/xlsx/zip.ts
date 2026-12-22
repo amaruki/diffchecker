@@ -1,3 +1,4 @@
+import { nextTask } from "../nextTask";
 import { MAX_UNCOMPRESSED_BYTES, MAX_WORKBOOK_BYTES, MAX_ZIP_ENTRIES, WorkbookParseError } from "./limits";
 
 const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
@@ -12,23 +13,8 @@ const METHOD_STORED = 0;
 const METHOD_DEFLATE = 8;
 /** Compressed bytes handed to the inflater at a time; small slices let backpressure bound memory. */
 const INFLATE_SLICE = 64 * 1024;
-/** Longest time that reading keeps the thread from its messages. */
+/** Longest time that reading keeps the thread from its messages. Streams over bytes in memory never let them through. */
 const YIELD_AFTER_MS = 30;
-
-/**
- * Streams over bytes in memory resolve as microtasks, which hold back every message to the thread.
- * A message to itself lets them through, without the 4 ms that browsers add to repeated timers.
- */
-function nextTask(): Promise<void> {
-  const { port1, port2 } = new MessageChannel();
-  return new Promise((resolve) => {
-    port1.onmessage = () => {
-      port1.close();
-      resolve();
-    };
-    port2.postMessage(null);
-  });
-}
 
 interface ZipEntry {
   method: number;

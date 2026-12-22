@@ -72,7 +72,7 @@ export class DiffWorkerClient {
     this.queries.clear();
   }
 
-  /** Runs after every earlier request, so a query during a comparison waits for it. */
+  /** Runs during a comparison, and after every load, clear or swap that came before it. */
   private query(request: (id: number) => WorkerRequest): Promise<QueryResponse> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {

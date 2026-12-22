@@ -3,7 +3,7 @@ import { diffSheetContents as diffPackedSheets } from "../src/core/diffSheet";
 import { resolveFormat } from "../src/core/format";
 import { cellText, GridBuilder, type StoredType } from "../src/core/pack";
 import { DEFAULT_OPTIONS, type AlignedRow, type DiffOptions } from "../src/core/types";
-import { book, clone, diffSheetContents, diffWorkbooks, fx, type Literal, PEOPLE, sheet } from "./helpers";
+import { book, clone, diffSheetContents, diffWorkbooks, finish, fx, type Literal, PEOPLE, sheet } from "./helpers";
 
 const opts = (o: Partial<DiffOptions> = {}): DiffOptions => ({ ...DEFAULT_OPTIONS, ...o });
 const nonSame = (s: { rows: AlignedRow[] }) => s.rows.filter((r) => r.status !== "same");
@@ -73,7 +73,7 @@ describe("cell changes", () => {
       return { text: cellText(sheet.grid, 0), sheet };
     };
     const changed = (x: ReturnType<typeof formatted>, y: ReturnType<typeof formatted>) =>
-      diffPackedSheets(x.sheet, y.sheet, opts()).counts.changedCells;
+      finish(diffPackedSheets(x.sheet, y.sheet, opts())).counts.changedCells;
 
     const plain = formatted("0.0", "n", "1234.5");
     const currency = formatted('"$"#,##0.00', "n", "1234.5");

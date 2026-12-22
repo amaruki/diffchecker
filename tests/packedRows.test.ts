@@ -5,6 +5,7 @@ import { GENERAL_FORMAT } from "../src/core/format";
 import { cellIndex, GridBuilder, readCell, type PackedGrid, type StoredType } from "../src/core/pack";
 import { comparePackedRows } from "../src/core/packedRows";
 import { DEFAULT_OPTIONS, type CompareMode, type DiffOptions } from "../src/core/types";
+import { finish } from "./helpers";
 
 /** Repeatable pseudo-random integers (mulberry32). */
 function random(seed: number): (below: number) => number {
@@ -88,7 +89,7 @@ describe("comparePackedRows", () => {
             ignoreCase: (flags & 2) !== 0,
             trimWhitespace: (flags & 4) !== 0,
           };
-          const comparison = comparePackedRows(original, modified, opts, hidden);
+          const comparison = finish(comparePackedRows(original, modified, opts, hidden));
           const plainRows = ({ grid, rows }: typeof original) =>
             Array.from(rows, (r) => [0, 1, 2, 3].map((c) => (hidden.includes(c) ? null : plainCell(grid, r, c, opts))));
           const a = plainRows(original);
@@ -141,7 +142,7 @@ test("a renamed sheet is found by its rows, and an unrelated one is not", () => 
       fileName: "t.xlsx",
       sheets: [{ name, merges: [], grid: kept }, ...(extra ? [{ name: extra, merges: [], grid: other.finish() }] : [])],
     });
-    const diff = diffWorkbooks(book("Old", ""), book("New", "Extra"), DEFAULT_OPTIONS);
+    const diff = finish(diffWorkbooks(book("Old", ""), book("New", "Extra"), DEFAULT_OPTIONS));
     expect(diff.sheets.map(({ status, origName, modName }) => [status, origName, modName])).toEqual([["renamed", "Old", "New"], ["added", null, "Extra"]]);
   }
 });
