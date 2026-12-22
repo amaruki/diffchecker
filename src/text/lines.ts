@@ -1,3 +1,4 @@
+import type { Interner } from "../core/intern";
 import type { TextDiffOptions } from "./types";
 
 type LineOptions = Pick<TextDiffOptions, "ignoreWhitespace" | "ignoreCase">;
@@ -48,33 +49,32 @@ export function lineWords(line: string): string[] {
   return line.match(WORD_RE) ?? [];
 }
 
-export interface WordBag {
-  total: number;
-  counts: Map<string, number>;
-}
+/** The words of a line as interned ids, sorted ascending. A repeated word appears once per use. */
+export type WordBag = Int32Array;
 
-/** Precomputed bounded word multiset for fast gap similarity comparisons without per-pair Map rebuilds. */
-export function lineWordBag(line: string, maxWords = MAX_LINE_WORDS): WordBag {
-  const counts = new Map<string, number>();
-  let total = 0;
+/** Bounded word multiset. Lines are comparable only when their bags use the same `words`. */
+export function lineWordBag(line: string, words: Interner, maxWords = MAX_LINE_WORDS): WordBag {
+  const ids: number[] = [];
   for (const m of line.matchAll(WORD_RE)) {
-    const w = m[0];
-    counts.set(w, (counts.get(w) ?? 0) + 1);
-    if (++total >= maxWords) break;
+    ids.push(words.id(m[0]));
+    if (ids.length >= maxWords) break;
   }
-  return { total, counts };
+  return Int32Array.from(ids).sort();
 }
 
-/** Dice coefficient between two precomputed word multisets, from 0 to 1. */
+/** Dice coefficient between two word multisets, from 0 to 1. Merges the sorted ids, because a gap compares every pair of its lines. */
 export function wordBagSimilarity(a: WordBag, b: WordBag): number {
-  if (a.total === 0 || b.total === 0) return 0;
-  const [small, large] = a.counts.size <= b.counts.size ? [a.counts, b.counts] : [b.counts, a.counts];
+  if (a.length === 0 || b.length === 0) return 0;
   let common = 0;
-  for (const [w, ca] of small) {
-    const cb = large.get(w);
-    if (cb) common += ca < cb ? ca : cb;
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const d = a[i]! - b[j]!;
+    if (d === 0) common++;
+    if (d <= 0) i++;
+    if (d >= 0) j++;
   }
-  return (2 * common) / (a.total + b.total);
+  return (2 * common) / (a.length + b.length);
 }
 
 /**

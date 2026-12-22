@@ -2,6 +2,7 @@
  * Data shapes for the text / JSON diff. Everything must survive structuredClone.
  */
 import type { RowStatus } from "../core/types";
+import type { PackedLines } from "./pack";
 
 /** auto = JSON when every non-empty side looks like JSON, else plain text. */
 export type TextFormatOption = "auto" | "json" | "text";
@@ -81,8 +82,8 @@ export interface TextDiff {
   format: TextFormat;
   notes: TextNote[];
   /** Lines as displayed (pretty-printed for JSON). */
-  left: string[];
-  right: string[];
+  left: PackedLines;
+  right: PackedLines;
   rows: AlignedLine[];
   counts: TextCounts;
   /** No differences under the active options. */

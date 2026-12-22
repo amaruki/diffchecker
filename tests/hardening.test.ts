@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { alignBySequence, type RowRef } from "../src/core/align";
+import { alignBySequence, type RowIds } from "../src/core/align";
 import { diffSheetContents } from "../src/core/diffSheet";
 import { diffWorkbooks } from "../src/core/diffWorkbook";
 import { packWorkbookDiff, type PackedWorkbook, type PackedWorkbookDiff } from "../src/core/pack";
@@ -114,16 +114,16 @@ describe("spreadsheet diff correctness & DoS guards", () => {
 
   test("alignBySequence defends against O(N²) edge-peeling inputs via scan budget", () => {
     const k = 4_000;
-    const a: RowRef[] = [];
-    const b: RowRef[] = [{ index: 0, hash: 999999, sig: "Z0" }];
+    const a: number[] = [];
+    const b: number[] = [0];
     for (let i = 1; i <= k; i++) {
-      a.push({ index: a.length, hash: i + 1, sig: `U_${i + 1}` });
-      a.push({ index: a.length, hash: i, sig: `U_${i}` });
-      b.push({ index: b.length, hash: i, sig: `U_${i}` });
+      a.push(i + 1, i);
+      b.push(i);
     }
-    b.push({ index: b.length, hash: 999998, sig: "Z1" });
+    b.push(k + 2);
+    const rows = (ids: number[]): RowIds => ({ index: Int32Array.from(ids, (_, i) => i), id: Int32Array.from(ids) });
     const start = performance.now();
-    const pairs = alignBySequence(a, b);
+    const pairs = alignBySequence(rows(a), rows(b));
     const elapsed = performance.now() - start;
     expect(pairs.length).toBeGreaterThan(0);
     expect(elapsed).toBeLessThan(500);

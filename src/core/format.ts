@@ -16,6 +16,8 @@ export interface CellFormat {
 
 export const GENERAL_CODE = "General";
 const DAY_MS = 86_400_000;
+/** Largest distance from 1970 that a JavaScript Date can hold. */
+const MAX_DATE_MS = 8.64e15;
 const EPOCH_1900 = Date.UTC(1899, 11, 30);
 /** Days between the 1900 and 1904 date systems. */
 const OFFSET_1904 = 1462;
@@ -90,7 +92,9 @@ export function generalText(value: number, raw: string): string {
 export function serialToMs(value: number, date1904: boolean): number {
   const serial = date1904 ? value + OFFSET_1904 : value;
   if (serial >= 60 && serial < 61) return NaN;
-  return new Date((serial > 60 ? serial : serial + 1) * DAY_MS + EPOCH_1900).getTime();
+  // What `new Date(ms).getTime()` returns, without an object per date.
+  const ms = Math.trunc((serial > 60 ? serial : serial + 1) * DAY_MS + EPOCH_1900);
+  return Math.abs(ms) <= MAX_DATE_MS ? ms + 0 : NaN;
 }
 
 export function msToSerial(ms: number, date1904: boolean): number {

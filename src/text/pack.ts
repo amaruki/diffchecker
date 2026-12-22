@@ -30,9 +30,7 @@ export interface PackedTextRows {
   status: Uint8Array;
 }
 
-export type PackedTextDiff = Omit<TextDiff, "left" | "right" | "rows"> & {
-  left: PackedLines;
-  right: PackedLines;
+export type PackedTextDiff = Omit<TextDiff, "rows"> & {
   rows: PackedTextRows;
   hlOrig: PackedHighlights;
   hlMod: PackedHighlights;
@@ -99,8 +97,6 @@ export function packTextDiff(diff: TextDiff): PackedTextDiff {
   });
   return {
     ...diff,
-    left: packLines(diff.left),
-    right: packLines(diff.right),
     rows,
     hlOrig: packHighlights(diff.rows.map((r) => r.hlOrig)),
     hlMod: packHighlights(diff.rows.map((r) => r.hlMod)),

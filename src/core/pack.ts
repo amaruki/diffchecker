@@ -50,7 +50,9 @@ export interface PackedWorkbook {
  * ISO 8601 text (`dateIso`), because converting either one loses precision.
  */
 export type StoredType = "s" | "n" | "b" | "e" | "dateSerial" | "dateIso";
-const STORED_TYPES: readonly StoredType[] = ["s", "n", "b", "e", "dateSerial", "dateIso"];
+export const STORED_TYPES: readonly StoredType[] = ["s", "n", "b", "e", "dateSerial", "dateIso"];
+
+export const TYPE_INDEX: Record<StoredType, number> = { s: 0, n: 1, b: 2, e: 3, dateSerial: 4, dateIso: 5 };
 
 /** Strings joined at a time while building; keeps the number of live small strings low. */
 const JOIN_BATCH = 16_384;
@@ -120,7 +122,7 @@ export class GridBuilder {
   add(row: number, col: number, type: StoredType, raw: string, formatId: number, formula: string): void {
     while (this.rowPtr.length <= row) this.rowPtr.push(this.cols.length);
     this.cols.push(col);
-    this.types.push(STORED_TYPES.indexOf(type));
+    this.types.push(TYPE_INDEX[type]);
     this.formatIds.push(formatId);
     this.raw.push(raw);
     this.formula.push(formula);
@@ -135,8 +137,8 @@ export class GridBuilder {
       colCount: this.colCount,
       rowPtr: this.rowPtr.toArray(),
       cols: this.cols.toArray(),
-      types: Uint8Array.from(this.types.toArray()),
-      formatIds: Uint16Array.from(this.formatIds.toArray()),
+      types: new Uint8Array(this.types.toArray()),
+      formatIds: new Uint16Array(this.formatIds.toArray()),
       formats: this.formats,
       date1904: this.date1904,
       rawEnd: this.raw.ends.toArray(),
@@ -158,6 +160,7 @@ function decodeCell(grid: PackedGrid, i: number): Cell {
 function packedRows(grid: PackedGrid): RowSource {
   return {
     length: grid.rowCount,
+    grid,
     at(r) {
       if (r < 0 || r >= grid.rowCount) return undefined;
       const row: Row = [];
@@ -165,6 +168,13 @@ function packedRows(grid: PackedGrid): RowSource {
       return row;
     },
   };
+}
+
+/** One cell of a row source. Decodes only that cell when the rows are packed. */
+export function cellAt(rows: RowSource, row: number, col: number): Cell | undefined {
+  if (!rows.grid) return rows.at(row)?.[col];
+  const i = cellIndex(rows.grid, row, col);
+  return i < 0 ? undefined : decodeCell(rows.grid, i);
 }
 
 /** A packed workbook in the shape the diff engine reads. Shares the packed data. */
@@ -219,12 +229,21 @@ export interface CellView {
   formula: string | null;
 }
 
-const CELL_TYPE: Record<StoredType, CellType> = { s: "s", n: "n", b: "b", e: "e", dateSerial: "d", dateIso: "d" };
+export const CELL_TYPE: Record<StoredType, CellType> = { s: "s", n: "n", b: "b", e: "e", dateSerial: "d", dateIso: "d" };
 
 function readRaw(grid: PackedGrid, i: number): { type: CellType; raw: string } {
   const stored = STORED_TYPES[grid.types[i]!]!;
   const raw = slice(grid.raw, grid.rawEnd, i);
   return { type: CELL_TYPE[stored], raw: stored === "dateSerial" ? new Date(serialToMs(Number(raw), grid.date1904)).toISOString() : raw };
+}
+
+export function cellType(grid: PackedGrid, i: number): CellType {
+  return CELL_TYPE[STORED_TYPES[grid.types[i]!]!];
+}
+
+/** Raw value as the comparison and the cell details show it: a date is ISO 8601 text, however it is stored. */
+export function rawValue(grid: PackedGrid, i: number): string {
+  return readRaw(grid, i).raw;
 }
 
 export function readCell(grid: PackedGrid, i: number): CellView {
@@ -241,7 +260,7 @@ export function isDateSerial(grid: PackedGrid, i: number): boolean {
 
 /** Numbers and dates, which spreadsheet programs align to the right of a cell. */
 export function isNumeric(grid: PackedGrid, i: number): boolean {
-  const type = CELL_TYPE[STORED_TYPES[grid.types[i]!]!];
+  const type = cellType(grid, i);
   return type === "n" || type === "d";
 }
 

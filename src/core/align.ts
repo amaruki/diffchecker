@@ -4,11 +4,12 @@
  * None of these compare cells; diffSheet does that for each pair afterwards.
  */
 
-export interface RowRef {
-  /** Row index in SheetData.rows. */
-  index: number;
-  hash: number;
-  sig: string;
+/** Rows to align, in ascending order. */
+export interface RowIds {
+  /** Row index in the sheet, or line index in the text. */
+  index: Int32Array;
+  /** Equal rows of either side have equal ids. Ids count from 0. */
+  id: Int32Array;
 }
 
 export interface KeyedRowRef {
@@ -24,27 +25,25 @@ export interface RowPair {
 /** Regions up to this many cells (p × q) get an exact LCS; larger ones pair by position. */
 const LCS_CELL_LIMIT = 1_000_000;
 
-const same = (x: RowRef, y: RowRef): boolean => x.hash === y.hash && x.sig === y.sig;
-
 /* ----------------------------------------------------------- index matching */
 
-/** Row N pairs with row N. Both inputs must be sorted by index. */
-export function alignByIndex(a: RowRef[], b: RowRef[]): RowPair[] {
+/** Row N pairs with row N. Both inputs are row indexes, sorted ascending. */
+export function alignByIndex(a: Int32Array, b: Int32Array): RowPair[] {
   const out: RowPair[] = [];
   let i = 0;
   let j = 0;
   while (i < a.length || j < b.length) {
     const ai = a[i];
     const bj = b[j];
-    if (ai && bj && ai.index === bj.index) {
-      out.push({ orig: ai.index, mod: bj.index });
+    if (ai !== undefined && ai === bj) {
+      out.push({ orig: ai, mod: bj });
       i++;
       j++;
-    } else if (ai && (!bj || ai.index < bj.index)) {
-      out.push({ orig: ai.index, mod: -1 });
+    } else if (ai !== undefined && (bj === undefined || ai < bj)) {
+      out.push({ orig: ai, mod: -1 });
       i++;
-    } else if (bj) {
-      out.push({ orig: -1, mod: bj.index });
+    } else if (bj !== undefined) {
+      out.push({ orig: -1, mod: bj });
       j++;
     }
   }
@@ -103,22 +102,26 @@ type Task =
   | { kind: "run"; a0: number; b0: number; len: number };
 
 /**
- * Order-preserving alignment (patience diff over row hashes):
+ * Order-preserving alignment (patience diff over row ids; equal rows share one id):
  * 1. Emit the common prefix and suffix.
- * 2. Anchor rows whose hash is unique in both middles; keep the longest
+ * 2. Anchor rows whose id is unique in both middles; keep the longest
  *    increasing run of anchors; recurse between anchors.
  * 3. A region without anchors (or once the anchor-scan budget is spent) gets an
  *    exact LCS when small, else pairs by position.
  * Iterative (explicit stack) so 50k-row sheets cannot overflow the call stack.
  */
-export function alignBySequence(a: RowRef[], b: RowRef[]): RowPair[] {
+export function alignBySequence(a: RowIds, b: RowIds): RowPair[] {
+  const idsA = a.id;
+  const idsB = b.id;
+  const uniqueAnchors = anchorFinder(idsA, idsB);
+
   const out: RowPair[] = [];
   const emit = (i: number, j: number): void => {
-    out.push({ orig: i < 0 ? -1 : a[i]!.index, mod: j < 0 ? -1 : b[j]!.index });
+    out.push({ orig: i < 0 ? -1 : a.index[i]!, mod: j < 0 ? -1 : b.index[j]! });
   };
-  const stack: Task[] = [{ kind: "region", a0: 0, a1: a.length, b0: 0, b1: b.length }];
+  const stack: Task[] = [{ kind: "region", a0: 0, a1: idsA.length, b0: 0, b1: idsB.length }];
   // Cap cumulative anchor-scan work to O(N log N) to prevent O(N²) edge-peeling DoS.
-  const totalN = a.length + b.length;
+  const totalN = idsA.length + idsB.length;
   let scanBudget = Math.max(8_192, Math.ceil(totalN * (Math.log2(Math.max(2, totalN)) + 4)));
 
   while (stack.length > 0) {
@@ -134,9 +137,9 @@ export function alignBySequence(a: RowRef[], b: RowRef[]): RowPair[] {
     let { a0, b0 } = task;
     const { a1, b1 } = task;
 
-    while (a0 < a1 && b0 < b1 && same(a[a0]!, b[b0]!)) emit(a0++, b0++);
+    while (a0 < a1 && b0 < b1 && idsA[a0] === idsB[b0]) emit(a0++, b0++);
     let s = 0;
-    while (a1 - s > a0 && b1 - s > b0 && same(a[a1 - 1 - s]!, b[b1 - 1 - s]!)) s++;
+    while (a1 - s > a0 && b1 - s > b0 && idsA[a1 - 1 - s] === idsB[b1 - 1 - s]) s++;
     // The suffix is emitted after the middle, so push it as one run task.
     if (s > 0) stack.push({ kind: "run", a0: a1 - s, b0: b1 - s, len: s });
     const ma1 = a1 - s;
@@ -150,14 +153,14 @@ export function alignBySequence(a: RowRef[], b: RowRef[]): RowPair[] {
 
     const span = (ma1 - a0) + (mb1 - b0);
     if (scanBudget < span) {
-      fallbackAlign(a, b, a0, ma1, b0, mb1, emit);
+      fallbackAlign(idsA, idsB, a0, ma1, b0, mb1, emit);
       continue;
     }
     scanBudget -= span;
 
-    const anchors = uniqueAnchors(a, b, a0, ma1, b0, mb1);
+    const anchors = uniqueAnchors(a0, ma1, b0, mb1);
     if (anchors.length === 0) {
-      fallbackAlign(a, b, a0, ma1, b0, mb1, emit);
+      fallbackAlign(idsA, idsB, a0, ma1, b0, mb1, emit);
       continue;
     }
     // Push sub-tasks in reverse so they pop in display order.
@@ -175,35 +178,33 @@ export function alignBySequence(a: RowRef[], b: RowRef[]): RowPair[] {
   return out;
 }
 
-/** Pairs (i, j) of rows unique in both ranges, reduced to their longest increasing subsequence. */
-function uniqueAnchors(
-  a: RowRef[],
-  b: RowRef[],
-  a0: number,
-  a1: number,
-  b0: number,
-  b1: number,
-): Array<[number, number]> {
-  const seen = new Map<number, { countA: number; i: number; countB: number; j: number }>();
-  for (let i = a0; i < a1; i++) {
-    const h = a[i]!.hash;
-    const e = seen.get(h);
-    if (e) e.countA++;
-    else seen.set(h, { countA: 1, i, countB: 0, j: -1 });
-  }
-  for (let j = b0; j < b1; j++) {
-    const e = seen.get(b[j]!.hash);
-    if (e) {
-      e.countB++;
-      e.j = j;
+const maxOf = (x: number, y: number): number => (x > y ? x : y);
+
+type AnchorFinder = (a0: number, a1: number, b0: number, b1: number) => Array<[number, number]>;
+
+/** Finds the pairs (i, j) of rows unique in both ranges, reduced to their longest increasing subsequence. */
+function anchorFinder(a: Int32Array, b: Int32Array): AnchorFinder {
+  const idCount = 1 + Math.max(b.reduce(maxOf, -1), a.reduce(maxOf, -1));
+  // Shared by every region and cleared after each one, so a small region does not pay for all ids.
+  const countA = new Int32Array(idCount);
+  const countB = new Int32Array(idCount);
+  const lastB = new Int32Array(idCount);
+  return (a0, a1, b0, b1) => {
+    for (let i = a0; i < a1; i++) countA[a[i]!]!++;
+    for (let j = b0; j < b1; j++) {
+      const id = b[j]!;
+      countB[id]!++;
+      lastB[id] = j;
     }
-  }
-  const candidates: Array<[number, number]> = [];
-  for (const e of seen.values()) {
-    if (e.countA === 1 && e.countB === 1 && a[e.i]!.sig === b[e.j]!.sig) candidates.push([e.i, e.j]);
-  }
-  candidates.sort((x, y) => x[0] - y[0]);
-  return longestIncreasingByJ(candidates);
+    const candidates: Array<[number, number]> = [];
+    for (let i = a0; i < a1; i++) {
+      const id = a[i]!;
+      if (countA[id] === 1 && countB[id] === 1) candidates.push([i, lastB[id]!]);
+    }
+    for (let i = a0; i < a1; i++) countA[a[i]!] = 0;
+    for (let j = b0; j < b1; j++) countB[b[j]!] = 0;
+    return longestIncreasingByJ(candidates);
+  };
 }
 
 /** O(k log k) LIS on the second element; input sorted by the first element. */
@@ -233,8 +234,8 @@ function longestIncreasingByJ(pairs: Array<[number, number]>): Array<[number, nu
 
 /** Region with no unique anchors: exact LCS when small, then pair the gaps by position. */
 function fallbackAlign(
-  a: RowRef[],
-  b: RowRef[],
+  a: Int32Array,
+  b: Int32Array,
   a0: number,
   a1: number,
   b0: number,
@@ -252,7 +253,7 @@ function fallbackAlign(
   const dp = new Uint32Array((p + 1) * w);
   for (let i = p - 1; i >= 0; i--) {
     for (let j = q - 1; j >= 0; j--) {
-      dp[i * w + j] = same(a[a0 + i]!, b[b0 + j]!)
+      dp[i * w + j] = a[a0 + i] === b[b0 + j]
         ? dp[(i + 1) * w + j + 1]! + 1
         : Math.max(dp[(i + 1) * w + j]!, dp[i * w + j + 1]!);
     }
@@ -262,7 +263,7 @@ function fallbackAlign(
   let gi = 0;
   let gj = 0;
   while (i < p && j < q) {
-    if (same(a[a0 + i]!, b[b0 + j]!)) {
+    if (a[a0 + i] === b[b0 + j]) {
       pairGap(a0 + gi, a0 + i, b0 + gj, b0 + j, emit);
       emit(a0 + i, b0 + j);
       i++;

@@ -1,5 +1,6 @@
-import { alignBySequence, realignGaps, type RowPair, type RowRef } from "../core/align";
-import { cyrb53 } from "../core/hash";
+import { alignBySequence, realignGaps, type RowIds, type RowPair } from "../core/align";
+import { ascending } from "../core/ascending";
+import { Interner } from "../core/intern";
 import type { JsonChange } from "./types";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -407,15 +408,15 @@ function similarity(a: JsonValue, b: JsonValue, canonical: Canonical): number {
  * Between anchors, elements pair by content similarity (see realignGaps).
  */
 function alignArray(a: JsonValue[], b: JsonValue[], canonical: Canonical): { pairs: RowPair[]; exact: (p: RowPair) => boolean } {
-  const refs = (arr: JsonValue[]): RowRef[] =>
-    arr.map((v, index) => {
-      const sig = canonical(v);
-      return { index, sig, hash: cyrb53(sig) };
-    });
-  const ra = refs(a);
-  const rb = refs(b);
-  const exact = (p: RowPair) => p.orig !== -1 && p.mod !== -1 && ra[p.orig]!.sig === rb[p.mod]!.sig;
-  const pairs = realignGaps(alignBySequence(ra, rb), exact, {
+  const texts = new Interner();
+  const elements = (arr: JsonValue[]): RowIds => ({
+    index: ascending(arr.length),
+    id: Int32Array.from(arr, (v) => texts.id(canonical(v))),
+  });
+  const ea = elements(a);
+  const eb = elements(b);
+  const exact = (p: RowPair) => p.orig !== -1 && p.mod !== -1 && ea.id[p.orig] === eb.id[p.mod];
+  const pairs = realignGaps(alignBySequence(ea, eb), exact, {
     similarity: (i, j) => similarity(a[i]!, b[j]!, canonical),
     minSimilarity: MIN_SIMILARITY,
     cellLimit: 4096,

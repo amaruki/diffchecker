@@ -3,6 +3,8 @@
  * Workbooks and results cross threads in the packed encodings of pack.ts.
  */
 
+import type { PackedGrid } from "./pack";
+
 /** s = string, n = number, b = boolean, d = date, e = error. */
 export type CellType = "s" | "n" | "b" | "d" | "e";
 
@@ -22,6 +24,8 @@ export type Row = Array<Cell | undefined>;
 export interface RowSource {
   readonly length: number;
   at(index: number): Row | undefined;
+  /** Set when row N of this source is row N of a packed grid, so a reader can skip decoding whole rows. */
+  readonly grid?: PackedGrid;
 }
 
 export interface SheetData {
