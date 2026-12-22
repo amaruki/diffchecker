@@ -205,11 +205,12 @@ try {
   await cdp.send("Log.enable");
 
   await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
-  await cdp.waitFor(`document.querySelector('[data-theme-option="dark"]')`, "initial app render");
+  const theme = `document.querySelector('select[aria-label="Theme"]')`;
+  await cdp.waitFor(`${theme}?.value === 'system'`, "default to the system theme");
 
   const version = process.env.RELEASE_TAG || "Unreleased";
   const changelog = `document.querySelector('button[aria-controls="changelog"]')`;
-  await cdp.waitFor(`${changelog}?.textContent.includes(${JSON.stringify(version)})`, "build version in header");
+  await cdp.waitFor(`${changelog}?.textContent === ${JSON.stringify(version)}`, "build version in header");
   await cdp.clickRequired(changelog, "changelog button");
   await cdp.waitFor(
     `document.querySelector('#changelog[open] details li') && document.querySelector('#changelog').innerText.includes(${JSON.stringify(version)})`,
@@ -220,11 +221,22 @@ try {
   }
   await cdp.clickRequired(`document.querySelector('#changelog button[aria-label="Close changelog"]')`, "close changelog");
 
-  // 1. Theme switching
-  await cdp.clickRequired(`document.querySelector('[data-theme-option="dark"]')`, "dark theme button");
-  assert(await cdp.eval<boolean>(`document.documentElement.classList.contains('dark')`), "Dark theme should activate");
-  await cdp.clickRequired(`document.querySelector('[data-theme-option="light"]')`, "light theme button");
-  assert(!(await cdp.eval<boolean>(`document.documentElement.classList.contains('dark')`)), "Light theme should deactivate dark class");
+  // 1. System follows the OS until the user chooses a fixed theme.
+  const setTheme = (value: string) => cdp!.eval(`(() => {
+    const select = ${theme};
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const dark = "document.documentElement.classList.contains('dark')";
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await cdp.waitFor(dark, "follow dark system theme");
+  await setTheme("light");
+  await cdp.waitFor(`!${dark}`, "override system with light theme");
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await setTheme("dark");
+  await cdp.waitFor(dark, "override system with dark theme");
+  await setTheme("system");
+  await cdp.waitFor(`!${dark}`, "resume following the system theme");
 
   // 2. Load Spreadsheet sample & verify diff renders
   await cdp.clickRequired(
@@ -248,6 +260,8 @@ try {
   await cdp.waitFor(`(() => {
     const cells = [...document.querySelectorAll('[data-cell-selected="true"]')];
     const tabs = document.querySelector('nav[aria-label="Sheets"]').getBoundingClientRect();
+    const header = document.querySelector('header');
+    if (header.offsetHeight > 48 || header.scrollWidth > innerWidth) return false;
     return innerWidth === 360 && cells.length === 2 && cells.every(cell => {
       const rect = cell.getBoundingClientRect();
       return rect.left >= 0 && rect.right <= innerWidth && rect.top > 0 && rect.bottom <= Math.min(tabs.top, innerHeight);

@@ -1,4 +1,4 @@
-import { ChevronRightIcon, HistoryIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, XIcon } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import changelog from "../../CHANGELOG.md?raw";
@@ -28,16 +28,14 @@ export function Changelog() {
       <Button
         variant="ghost"
         size="sm"
-        className="ml-auto text-muted-foreground max-[900px]:col-start-2 max-[900px]:row-start-2 max-[900px]:px-1"
+        className="min-w-0 shrink px-1.5 text-xs text-muted-foreground tabular-nums hover:text-signal sm:px-2"
         aria-label={`Changelog, ${version}`}
         aria-haspopup="dialog"
         aria-controls="changelog"
         title="View changelog"
         onClick={() => dialog.current?.showModal()}
       >
-        <HistoryIcon aria-hidden className="max-[339px]:hidden" />
-        <span className="max-[510px]:hidden">Changelog</span>
-        <span className="max-w-24 truncate text-xs tabular-nums text-signal max-[360px]:max-w-20">{version}</span>
+        <span className="truncate">{version}</span>
       </Button>
       <dialog
         ref={dialog}

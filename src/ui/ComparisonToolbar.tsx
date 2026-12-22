@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { useId, type ReactNode } from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, LockKeyholeIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -42,6 +42,11 @@ export function ComparisonToolbar({ lead, intake, compact, children, actions, fi
           {children}
         </FieldGroup>
       </CollapsibleContent>
+      {intake && (
+        <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+          <LockKeyholeIcon className="size-3.5" aria-hidden /> Files stay in your browser
+        </p>
+      )}
     </Collapsible>
   );
 }
