@@ -14,11 +14,12 @@ import { visibleStatus } from "../visibleStatus";
 import { DiffNav } from "../DiffNav";
 import { upperBound, useDiffNavigation } from "../navigation";
 import type { Side } from "../../worker/protocol";
+import { offsetOf, revealRow, scrollTopFor } from "../rowScroll";
 import { useScrollSync, type MapScrollTop } from "../scrollSync";
 import { plural } from "../summary";
 import { Stat } from "../SummaryBar";
 import { TextEditor, type LinePosition } from "./TextEditor";
-import { highlightClass, LINE_H, MAX_RENDER_CHARS, TextPane } from "./TextPane";
+import { highlightClass, LINE_H, MAX_RENDER_CHARS, TextPane, textRows } from "./TextPane";
 
 /** The side that is being edited in its pane. */
 export interface OpenEditor {
@@ -78,7 +79,7 @@ export function TextDiffView({ diff, diffMs, onlyChanges, originalName, modified
   const editSide = editor?.side ?? null;
   /** The pane that shows the comparison; the other one can be an editor, whose rows sit at other heights. */
   const diffRef = editSide === "original" ? rightRef : leftRef;
-  /** Last scroll position of the comparison, for a pane that mounts again after an edit. */
+  /** Last scroll offset of the comparison, for a pane that mounts again after an edit. */
   const diffTop = useRef(0);
   const [caretLine, setCaretLine] = useState(0);
   /** Null when no line of the editor has a place in the comparison. */
@@ -99,16 +100,18 @@ export function TextDiffView({ diff, diffMs, onlyChanges, originalName, modified
       const [here, there] = fromEditor ? [lineToVisible, visibleToLine] : [visibleToLine, lineToVisible];
       const clamp = (i: number) => Math.min(Math.max(0, i), here.length - 1);
       const caret = clamp(fromEditor ? caretLine : lineToVisible[Math.min(caretLine, lineToVisible.length - 1)]!);
-      const caretShown = caret * LINE_H >= from.scrollTop && (caret + 1) * LINE_H <= from.scrollTop + from.clientHeight;
-      const anchor = caretShown ? caret : clamp(Math.floor((from.scrollTop + from.clientHeight / 2) / LINE_H));
-      return from.scrollTop + (Math.min(here[anchor]!, there.length - 1) - anchor) * LINE_H;
+      const fromOffset = fromEditor ? from.scrollTop : offsetOf(from, textRows(visible.length));
+      const caretShown = caret * LINE_H >= fromOffset && (caret + 1) * LINE_H <= fromOffset + from.clientHeight;
+      const anchor = caretShown ? caret : clamp(Math.floor((fromOffset + from.clientHeight / 2) / LINE_H));
+      const offset = fromOffset + (Math.min(here[anchor]!, there.length - 1) - anchor) * LINE_H;
+      return fromEditor ? scrollTopFor(from, offset, textRows(visible.length)) : offset;
     },
-    [editSide, editorLines, caretLine],
+    [editSide, editorLines, caretLine, visible],
   );
   const { onLeftScroll, onRightScroll } = useScrollSync(leftRef, rightRef, mapTop);
   const syncFromEditor = editSide === "original" ? onLeftScroll : onRightScroll;
   const trackDiff = (sync: () => void) => () => {
-    diffTop.current = diffRef.current?.scrollTop ?? 0;
+    diffTop.current = diffRef.current ? offsetOf(diffRef.current, textRows(visible.length)) : 0;
     sync();
   };
 
@@ -121,10 +124,8 @@ export function TextDiffView({ diff, diffMs, onlyChanges, originalName, modified
 
   const reveal = useCallback((v: number) => {
     const el = diffRef.current;
-    if (!el) return;
-    const top = v * LINE_H;
-    if (top < el.scrollTop || top + LINE_H > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, top - el.clientHeight / 3);
-  }, [diffRef]);
+    if (el) revealRow(el, v, textRows(visible.length), el.clientHeight / 3);
+  }, [diffRef, visible]);
 
   // Keep a selected change when folding unchanged lines; a new diff renumbers the rows.
   const previousDiff = useRef(diff);
@@ -154,7 +155,7 @@ export function TextDiffView({ diff, diffMs, onlyChanges, originalName, modified
         const start = lineStarts(editor.text)[line] ?? editor.text.length;
         editor.textareaRef.current?.setSelectionRange(start, start);
         setCaretLine(line);
-        placeLine((editor.side === "original" ? leftRef : rightRef).current!, line, v, diffRef.current!.scrollTop);
+        placeLine((editor.side === "original" ? leftRef : rightRef).current!, line, v, offsetOf(diffRef.current!, textRows(visible.length)));
       }
     },
     [visible, reveal, editor, editorLines, placeLine, diffRef],
@@ -167,7 +168,10 @@ export function TextDiffView({ diff, diffMs, onlyChanges, originalName, modified
     previousEditSide.current = editSide;
     if (previous === editSide) return;
     const paneOf = (side: Side) => (side === "original" ? leftRef : rightRef).current;
-    if (previous) paneOf(previous)!.scrollTop = diffTop.current;
+    if (previous) {
+      const pane = paneOf(previous)!;
+      pane.scrollTop = scrollTopFor(pane, diffTop.current, textRows(visible.length));
+    }
     if (!editor) {
       if (previous) paneOf(previous)!.focus({ preventScroll: true });
       return;

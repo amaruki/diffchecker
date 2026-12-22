@@ -1,11 +1,12 @@
 import { paneFrame, paneTitle, paneScroll, ghostPattern, gutterStatus, sideLabel } from "../styles";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import type { KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import { ROW_STATUS } from "../../core/pack";
 import { highlightsAt, lineAt, type PackedHighlights, type PackedLines, type PackedTextRows } from "../../text/pack";
 import type { Range } from "../../text/types";
+import { offsetOf, revealRow, useRowScroll, type RowGeometry } from "../rowScroll";
 
 export const LINE_H = 22;
+export const textRows = (count: number): RowGeometry => ({ count, rowHeight: LINE_H, headerHeight: 0 });
 export const GUTTER_W = 52;
 /** Space between the line number and the text. */
 export const TEXT_GAP = 10;
@@ -81,13 +82,8 @@ export function TextPane({
   scrollRef,
   onScroll,
 }: TextPaneProps) {
-  const rowV = useVirtualizer({
-    count: visible.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => LINE_H,
-    overscan: 8,
-    useFlushSync: false,
-  });
+  const geometry = textRows(visible.length);
+  const { items, height, topOf } = useRowScroll(scrollRef, geometry, 8);
   const sideRows = side === "orig" ? rows.orig : rows.mod;
   const hlClass = highlightClass[side];
   const fullTitle = `${sideText} · ${fileName}`;
@@ -122,6 +118,7 @@ export function TextPane({
     if (step === 0 && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
     const el = event.currentTarget;
+    const topRow = Math.floor(offsetOf(el, geometry) / LINE_H);
     let targetIdx: number;
     if (event.key === "Home") {
       targetIdx = 0;
@@ -133,11 +130,11 @@ export function TextPane({
       const curIdx = selectedK >= 0 && selectedK < kToV.length ? kToV[selectedK]! : -1;
       if (curIdx < 0) {
         // When nothing is selected, select the top visible line directly rather than skipping it.
-        targetIdx = Math.min(visible.length - 1, Math.max(0, Math.floor(el.scrollTop / LINE_H)));
+        targetIdx = Math.min(visible.length - 1, Math.max(0, topRow));
         const dir = step > 0 ? 1 : -1;
         while (targetIdx >= 0 && targetIdx < visible.length && visible[targetIdx]! < 0) targetIdx += dir;
         if (targetIdx < 0 || targetIdx >= visible.length) {
-          targetIdx = Math.min(visible.length - 1, Math.max(0, Math.floor(el.scrollTop / LINE_H)));
+          targetIdx = Math.min(visible.length - 1, Math.max(0, topRow));
           while (targetIdx >= 0 && targetIdx < visible.length && visible[targetIdx]! < 0) targetIdx -= dir;
         }
       } else {
@@ -149,10 +146,7 @@ export function TextPane({
     const nextK = visible[targetIdx]!;
     if (nextK < 0) return;
     onSelect(nextK);
-    const top = targetIdx * LINE_H;
-    if (top < el.scrollTop || top + LINE_H > el.scrollTop + el.clientHeight) {
-      el.scrollTop = Math.max(0, top - el.clientHeight / 3);
-    }
+    revealRow(el, targetIdx, geometry, el.clientHeight / 3);
   };
 
   return (
@@ -174,13 +168,13 @@ export function TextPane({
       >
         <div
           className="relative font-mono text-[12.5px] [tab-size:4]"
-          style={{ height: rowV.getTotalSize(), width: `calc(${GUTTER_W}px + ${widthChars + 2}ch)`, minWidth: "100%" }}
+          style={{ height, width: `calc(${GUTTER_W}px + ${widthChars + 2}ch)`, minWidth: "100%" }}
           onClick={onClick}
           onDoubleClick={onDoubleClick}
         >
-          {rowV.getVirtualItems().map((vr) => {
+          {items.map((vr) => {
             const entry = visible[vr.index]!;
-            const style = { top: vr.start, height: LINE_H };
+            const style = { top: topOf(vr), height: LINE_H };
             if (entry < 0) {
               return (
                 <div
