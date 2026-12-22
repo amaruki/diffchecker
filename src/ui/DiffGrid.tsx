@@ -7,6 +7,7 @@ import { HEADER_H, ROW_H, ROWNUM_W } from "./gridMetrics";
 import { columnOffsets } from "./columnWidths";
 import { cellAddress, columnName, headerText, parseColumnName } from "./columns";
 import { lowerBound, upperBound } from "./navigation";
+import { offsetOf, revealRow, useRowScroll, type RowGeometry } from "./rowScroll";
 import { sideRowsOf, type RowSelection } from "./rowSelection";
 import { useScrollSync } from "./scrollSync";
 import { visibleStatus } from "./visibleStatus";
@@ -131,13 +132,11 @@ export function DiffGrid({
   );
 }
 
+const gridRows = (count: number): RowGeometry => ({ count, rowHeight: ROW_H, headerHeight: HEADER_H });
+
 /** `position` counts the shown columns from the left; it is not a column index. */
-function revealCell(el: HTMLDivElement, row: number, offsets: Int32Array, position: number) {
-  const rowTop = row * ROW_H;
-  const viewHeight = el.clientHeight - HEADER_H;
-  if (rowTop < el.scrollTop || rowTop + ROW_H > el.scrollTop + viewHeight) {
-    el.scrollTop = Math.max(0, rowTop - viewHeight / 2 + ROW_H / 2);
-  }
+function revealCell(el: HTMLDivElement, row: number, rows: RowGeometry, offsets: Int32Array, position: number) {
+  revealRow(el, row, rows, (el.clientHeight - HEADER_H - ROW_H) / 2);
   const colLeft = offsets[position]!;
   const colWidth = offsets[position + 1]! - colLeft;
   const viewWidth = el.clientWidth - ROWNUM_W;
@@ -339,13 +338,8 @@ function Pane({
   scrollRef,
   onScroll,
 }: PaneProps) {
-  const rowV = useVirtualizer({
-    count: visible.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_H,
-    overscan: 5,
-    useFlushSync: false,
-  });
+  const geometry = gridRows(visible.length);
+  const { items, height, topOf } = useRowScroll(scrollRef, geometry, 5);
   const colV = useVirtualizer({
     horizontal: true,
     count: columns.length,
@@ -367,7 +361,7 @@ function Pane({
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        if (el.clientWidth && el.clientHeight) revealCell(el, row, offsets, column);
+        if (el.clientWidth && el.clientHeight) revealCell(el, row, gridRows(visible.length), offsets, column);
       });
     });
     observer.observe(el);
@@ -403,12 +397,13 @@ function Pane({
     }
     if (event.altKey || event.shiftKey || visible.length === 0 || columns.length === 0) return;
     const el = event.currentTarget;
+    const topRow = Math.floor(offsetOf(el, geometry) / ROW_H);
     const index = selected ? lowerBound(visible, selected.k) : -1;
     const hasSelection = index >= 0 && index < visible.length && visible[index] === selected?.k;
 
     if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      const curRow = hasSelection ? index : Math.min(visible.length - 1, Math.floor(el.scrollTop / ROW_H));
+      const curRow = hasSelection ? index : Math.min(visible.length - 1, topRow);
       const jumpDoc = event.ctrlKey || event.metaKey;
       const row = jumpDoc ? (event.key === "Home" ? 0 : visible.length - 1) : curRow;
       const position = event.key === "Home" ? 0 : columns.length - 1;
@@ -421,7 +416,7 @@ function Pane({
     const move = CELL_MOVES[event.key];
     if (!move || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    const row = Math.min(visible.length - 1, Math.max(0, hasSelection ? index + move[0] : Math.floor(el.scrollTop / ROW_H)));
+    const row = Math.min(visible.length - 1, Math.max(0, hasSelection ? index + move[0] : topRow));
     const position = Math.min(
       columns.length - 1,
       Math.max(0, hasSelection && selected ? lowerBound(columns, selected.col) + move[1] : upperBound(offsets, el.scrollLeft) - 1),
@@ -451,7 +446,7 @@ function Pane({
       >
         <div
           className="relative"
-          style={{ width: ROWNUM_W + colV.getTotalSize(), height: HEADER_H + rowV.getTotalSize() }}
+          style={{ width: ROWNUM_W + colV.getTotalSize(), height }}
           onClick={onClick}
           onMouseDown={onMouseDown}
         >
@@ -472,7 +467,7 @@ function Pane({
             ))}
           </div>
 
-          {rowV.getVirtualItems().map((vr) => {
+          {items.map((vr) => {
             const k = visible[vr.index]!;
             const rowIdx = sideRows[k]!;
             return (
@@ -480,7 +475,7 @@ function Pane({
                 key={vr.index}
                 k={k}
                 rowIdx={rowIdx}
-                top={HEADER_H + vr.start}
+                top={topOf(vr)}
                 selectedCol={selected?.k === k ? selected.col : -1}
                 isRowSelected={selectedRows.has(rowIdx)}
                 vCols={vCols}

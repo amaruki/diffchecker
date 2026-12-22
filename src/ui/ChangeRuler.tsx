@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { ROW_STATUS } from "../core/pack";
+import { offsetOf, scrollTopFor } from "./rowScroll";
 
 interface ChangeRulerProps {
   /** Status code (index into ROW_STATUS) of each displayed row; 0 ("same") draws nothing. */
@@ -55,7 +56,7 @@ export function ChangeRuler({ codes, scrollRef, rowHeight, headerHeight = 0 }: C
     if (!el) return;
     const update = () => {
       const total = Math.max(1, n * rowHeight);
-      setView({ top: Math.max(0, el.scrollTop) / total, size: Math.min(1, Math.max(0, el.clientHeight - headerHeight) / total) });
+      setView({ top: Math.max(0, offsetOf(el, { count: n, rowHeight, headerHeight })) / total, size: Math.min(1, Math.max(0, el.clientHeight - headerHeight) / total) });
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
@@ -102,7 +103,8 @@ export function ChangeRuler({ codes, scrollRef, rowHeight, headerHeight = 0 }: C
     if (!el || n === 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const fraction = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
-    el.scrollTop = fraction * n * rowHeight - (el.clientHeight - headerHeight) / 2;
+    const offset = fraction * n * rowHeight - (el.clientHeight - headerHeight) / 2;
+    el.scrollTop = scrollTopFor(el, offset, { count: n, rowHeight, headerHeight });
   };
 
   return (
