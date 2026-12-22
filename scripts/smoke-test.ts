@@ -207,6 +207,19 @@ try {
   await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/` });
   await cdp.waitFor(`document.querySelector('[data-theme-option="dark"]')`, "initial app render");
 
+  const version = process.env.RELEASE_TAG || "Unreleased";
+  const changelog = `document.querySelector('button[aria-controls="changelog"]')`;
+  await cdp.waitFor(`${changelog}?.textContent.includes(${JSON.stringify(version)})`, "build version in header");
+  await cdp.clickRequired(changelog, "changelog button");
+  await cdp.waitFor(
+    `document.querySelector('#changelog[open] details li') && document.querySelector('#changelog').innerText.includes(${JSON.stringify(version)})`,
+    "version and changelog entries",
+  );
+  if (process.env.RELEASE_TAG) {
+    assert(!(await cdp.eval<boolean>(`document.querySelector('#changelog').textContent.includes('Unreleased')`)), "hide unpublished notes on releases");
+  }
+  await cdp.clickRequired(`document.querySelector('#changelog button[aria-label="Close changelog"]')`, "close changelog");
+
   // 1. Theme switching
   await cdp.clickRequired(`document.querySelector('[data-theme-option="dark"]')`, "dark theme button");
   assert(await cdp.eval<boolean>(`document.documentElement.classList.contains('dark')`), "Dark theme should activate");
@@ -351,10 +364,7 @@ try {
     "Save result button",
   );
   await cdp.waitFor(`document.body.innerText.includes('Result saved in this browser.')`, "save confirmation");
-  await cdp.clickRequired(
-    `[...document.querySelectorAll('button')].find(b => b.getAttribute('aria-haspopup') === 'dialog')`,
-    "Saved history button",
-  );
+  await cdp.clickRequired(buttonNamed("Saved"), "Saved history button");
   await cdp.clickRequired(
     `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent?.trim() === 'Open')`,
     "Open saved result button",
@@ -367,10 +377,7 @@ try {
   await cdp.waitFor(`document.querySelector('nav[aria-label="Sheets"]')`, "return to live spreadsheet diff");
 
   // Reopen Saved dialog and exercise 2-step Delete confirmation
-  await cdp.clickRequired(
-    `[...document.querySelectorAll('button')].find(b => b.getAttribute('aria-haspopup') === 'dialog')`,
-    "Saved history button for delete",
-  );
+  await cdp.clickRequired(buttonNamed("Saved"), "Saved history button for delete");
   await cdp.clickRequired(
     `document.querySelector('dialog[open] button[title="Delete saved comparison"]')`,
     "Delete icon button",

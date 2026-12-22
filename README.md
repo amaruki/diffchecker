@@ -48,6 +48,7 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 
 ### UX, Saved Comparisons & Navigation
 
+- **Version and changelog:** Select the version in the header to read [CHANGELOG.md](CHANGELOG.md) without leaving the comparison. Builds without a release tag show **Unreleased**.
 - **Starting a comparison:** Choose both files at once or fill Original and Modified separately. Workbook panels show reading progress and errors. Text editors also accept pasted input. Comparison starts automatically.
 - **Reviewing changes:** The first change is selected automatically. Enter a number in the navigation field and press Enter to jump to a changed row or text block. On narrow screens, open **Tools** for settings and file actions. Select the sheet count beside the tabs for the workbook summary.
 - **Frictionless swapping & batch drops:** Drop two files at once anywhere on the page to load both sides (`Original` and `Modified`), drop one file onto either half, use **New comparison…** to pick both workbooks at once, or click **⇄ Swap** to flip sides without reloading.
