@@ -1,6 +1,6 @@
 import { paneLayout, paneFrame, paneTitle, paneScroll, ghostPattern, gutterStatus, sideLabel } from "./styles";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import { memo, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { cellCodeAt, cellFormula, cellIndex, cellText, CellCode, isNumeric, ROW_STATUS, type PackedGrid, type PackedRows, type PackedSheet, type PackedSheetDiff } from "../core/pack";
 import { ChangeRuler } from "./ChangeRuler";
 import { HEADER_H, ROW_H, ROWNUM_W } from "./gridMetrics";
@@ -9,6 +9,7 @@ import { cellAddress, columnName, headerText, parseColumnName } from "./columns"
 import { lowerBound, upperBound } from "./navigation";
 import { sideRowsOf, type RowSelection } from "./rowSelection";
 import { useScrollSync } from "./scrollSync";
+import { visibleStatus } from "./visibleStatus";
 import type { WorkbookSide } from "../core/types";
 import type { SheetHits } from "../worker/protocol";
 
@@ -92,7 +93,7 @@ export function DiffGrid({
   const leftMerges = useMemo(() => mergeInfo(left?.merges ?? []), [left]);
   const rightMerges = useMemo(() => mergeInfo(right?.merges ?? []), [right]);
   const offsets = useMemo(() => columnOffsets(columns, widths), [columns, widths]);
-  const codes = useMemo(() => Uint8Array.from(visible, (k) => sheet.rows.status[k]!), [visible, sheet]);
+  const codes = useMemo(() => visibleStatus(visible, sheet.rows.status), [visible, sheet]);
 
   const common = { rows: sheet.rows, visible, columns, offsets, selected, onSelect, onSelectRow, showFormulas };
   return (
@@ -203,6 +204,119 @@ function cellClass(code: CellCode, side: WorkbookSide): string {
       return "bg-change-tint";
   }
 }
+
+interface GridRowProps extends Pick<PaneProps, "side" | "grid" | "other" | "rows" | "columns" | "hits" | "merges" | "showFormulas"> {
+  /** Aligned row index. */
+  k: number;
+  /** Row of this side's grid, or -1 when the side has none. */
+  rowIdx: number;
+  top: number;
+  /** Column of the selected cell when it is in this row, or -1. */
+  selectedCol: number;
+  isRowSelected: boolean;
+  vCols: VirtualItem[];
+}
+
+/** Memoized, because formatting a cell is slow and a scroll step changes only the rows at the edge. */
+const GridRow = memo(function GridRow({
+  k,
+  rowIdx,
+  top,
+  selectedCol,
+  isRowSelected,
+  vCols,
+  side,
+  grid,
+  other,
+  rows,
+  columns,
+  hits,
+  merges,
+  showFormulas,
+}: GridRowProps) {
+  const status = ROW_STATUS[rows.status[k]!];
+
+  const renderCell = (col: number, x: number, width: number): ReactNode => {
+    const code = cellCodeAt(rows, k, col);
+    const isSel = selectedCol === col;
+    const appearance = rowIdx < 0 ? ghostPattern : cellClass(code, side);
+    const isFormulaChange = code === CellCode.ChangedFormula || code === CellCode.ChangedBoth;
+    let content: ReactNode = null;
+    let tip: string | undefined;
+    let isHit = false;
+    let alignRight = false;
+    if (rowIdx >= 0) {
+      const key = `${rowIdx}:${col}`;
+      const ci = grid ? cellIndex(grid, rowIdx, col) : -1;
+      isHit = hits !== null && ci >= 0 && hits[lowerBound(hits, ci)] === ci;
+      alignRight = !showFormulas && grid !== null && ci >= 0 && isNumeric(grid, ci);
+      const text = grid && ci >= 0 ? displayText(grid, ci, showFormulas) : "";
+      const formula = grid && ci >= 0 ? cellFormula(grid, ci) : null;
+      tip = `${cellAddress(rowIdx, col)}${text ? `: ${text}` : ""}${formula && !showFormulas ? `\n=${formula}` : ""}`;
+      const range = merges.anchors.get(key);
+      if (range) tip += `\nMerged ${range}`;
+      if (code >= CellCode.ChangedValue && side === "modified" && other) {
+        const oi = cellIndex(other, rows.orig[k]!, col);
+        const old = oi >= 0 ? displayText(other, oi, showFormulas) : "";
+        content = (
+          // The old value also shows in the other pane, so it gives up its space first.
+          <span className={`flex min-w-0 gap-1.5 ${alignRight ? "justify-end" : ""}`}>
+            <s className="min-w-0 shrink-[999] truncate text-remove/85 decoration-remove/60">{old}</s>
+            <span className="min-w-0 truncate font-medium text-foreground">{text}</span>
+          </span>
+        );
+        tip += `\nWas: ${old}`;
+      } else {
+        content = text;
+      }
+    }
+    return (
+      <div
+        key={col}
+        className={`absolute top-0 h-full cursor-cell truncate border-r border-b border-border/80 px-2 text-[13px] leading-7 tabular-nums ${appearance}
+          data-[numeric=true]:text-right
+          data-[cell-selected=true]:z-1 data-[cell-selected=true]:outline-2 data-[cell-selected=true]:-outline-offset-2 data-[cell-selected=true]:outline-ring
+          data-[merged=true]:bg-[radial-gradient(var(--merge-dot)_1px,transparent_1px)] data-[merged=true]:bg-size-[6px_6px]
+          data-[match=true]:font-semibold data-[match=true]:underline data-[match=true]:decoration-signal data-[match=true]:decoration-2 data-[match=true]:underline-offset-3
+          data-[formula=true]:pr-5 data-[formula=true]:after:absolute data-[formula=true]:after:top-0 data-[formula=true]:after:right-1.5 data-[formula=true]:after:text-[11px] data-[formula=true]:after:font-semibold data-[formula=true]:after:text-change data-[formula=true]:after:content-['ƒ']
+          data-[formula=true]:data-[numeric=true]:pr-2 data-[formula=true]:data-[numeric=true]:pl-5 data-[formula=true]:data-[numeric=true]:after:right-auto data-[formula=true]:data-[numeric=true]:after:left-1.5`}
+        data-cell-selected={isSel}
+        data-match={isHit}
+        data-numeric={alignRight}
+        data-merged={merges.covered.has(`${rowIdx}:${col}`)}
+        data-formula={isFormulaChange && rowIdx >= 0}
+        style={{ left: ROWNUM_W + x, width }}
+        title={tip}
+        data-k={k}
+        data-c={col}
+      >
+        {content}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="group absolute inset-x-0"
+      data-status={status}
+      data-selected={selectedCol >= 0}
+      style={{ top, height: ROW_H }}
+    >
+      <div
+        data-gutter-status={status}
+        data-row-header={rowIdx >= 0 ? k : undefined}
+        data-row-selected={isRowSelected}
+        title={rowIdx >= 0 ? `Select row ${rowIdx + 1}` : undefined}
+        className={`sticky left-0 z-10 flex h-full select-none items-center justify-end border-r border-b border-border/80 bg-surface-subtle pr-2 text-[11px] text-muted-foreground tabular-nums data-row-header:cursor-pointer data-[row-selected=true]:bg-signal! data-[row-selected=true]:text-card! group-data-[selected=true]:bg-signal-subtle ${gutterStatus}`}
+        style={{ width: ROWNUM_W }}
+      >
+        {rowIdx >= 0 ? rowIdx + 1 : ""}
+      </div>
+      {vCols.map((c) => renderCell(columns[c.index]!, c.start, c.size))}
+      {isRowSelected && <div className="pointer-events-none absolute inset-0 bg-signal/10" />}
+    </div>
+  );
+});
 
 function Pane({
   side,
@@ -317,65 +431,6 @@ function Pane({
     onSelect({ k, col: columns[position]! });
   };
 
-  const renderCell = (k: number, rowIdx: number, col: number, x: number, width: number): ReactNode => {
-    const code = cellCodeAt(rows, k, col);
-    const isSel = selected?.k === k && selected.col === col;
-    const appearance = rowIdx < 0 ? ghostPattern : cellClass(code, side);
-    const isFormulaChange = code === CellCode.ChangedFormula || code === CellCode.ChangedBoth;
-    let content: ReactNode = null;
-    let tip: string | undefined;
-    let isHit = false;
-    let alignRight = false;
-    if (rowIdx >= 0) {
-      const key = `${rowIdx}:${col}`;
-      const ci = grid ? cellIndex(grid, rowIdx, col) : -1;
-      isHit = hits !== null && ci >= 0 && hits[lowerBound(hits, ci)] === ci;
-      alignRight = !showFormulas && grid !== null && ci >= 0 && isNumeric(grid, ci);
-      const text = grid && ci >= 0 ? displayText(grid, ci, showFormulas) : "";
-      const formula = grid && ci >= 0 ? cellFormula(grid, ci) : null;
-      tip = `${cellAddress(rowIdx, col)}${text ? `: ${text}` : ""}${formula && !showFormulas ? `\n=${formula}` : ""}`;
-      const range = merges.anchors.get(key);
-      if (range) tip += `\nMerged ${range}`;
-      if (code >= CellCode.ChangedValue && side === "modified" && other) {
-        const oi = cellIndex(other, rows.orig[k]!, col);
-        const old = oi >= 0 ? displayText(other, oi, showFormulas) : "";
-        content = (
-          // The old value also shows in the other pane, so it gives up its space first.
-          <span className={`flex min-w-0 gap-1.5 ${alignRight ? "justify-end" : ""}`}>
-            <s className="min-w-0 shrink-[999] truncate text-remove/85 decoration-remove/60">{old}</s>
-            <span className="min-w-0 truncate font-medium text-foreground">{text}</span>
-          </span>
-        );
-        tip += `\nWas: ${old}`;
-      } else {
-        content = text;
-      }
-    }
-    return (
-      <div
-        key={col}
-        className={`absolute top-0 h-full cursor-cell truncate border-r border-b border-border/80 px-2 text-[13px] leading-7 tabular-nums ${appearance}
-          data-[numeric=true]:text-right
-          data-[cell-selected=true]:z-1 data-[cell-selected=true]:outline-2 data-[cell-selected=true]:-outline-offset-2 data-[cell-selected=true]:outline-ring
-          data-[merged=true]:bg-[radial-gradient(var(--merge-dot)_1px,transparent_1px)] data-[merged=true]:bg-size-[6px_6px]
-          data-[match=true]:font-semibold data-[match=true]:underline data-[match=true]:decoration-signal data-[match=true]:decoration-2 data-[match=true]:underline-offset-3
-          data-[formula=true]:pr-5 data-[formula=true]:after:absolute data-[formula=true]:after:top-0 data-[formula=true]:after:right-1.5 data-[formula=true]:after:text-[11px] data-[formula=true]:after:font-semibold data-[formula=true]:after:text-change data-[formula=true]:after:content-['ƒ']
-          data-[formula=true]:data-[numeric=true]:pr-2 data-[formula=true]:data-[numeric=true]:pl-5 data-[formula=true]:data-[numeric=true]:after:right-auto data-[formula=true]:data-[numeric=true]:after:left-1.5`}
-        data-cell-selected={isSel}
-        data-match={isHit}
-        data-numeric={alignRight}
-        data-merged={merges.covered.has(`${rowIdx}:${col}`)}
-        data-formula={isFormulaChange && rowIdx >= 0}
-        style={{ left: ROWNUM_W + x, width }}
-        title={tip}
-        data-k={k}
-        data-c={col}
-      >
-        {content}
-      </div>
-    );
-  };
-
   return (
     <div className={paneFrame}>
       <div className={paneTitle} title={fullTitle}>
@@ -420,29 +475,24 @@ function Pane({
           {rowV.getVirtualItems().map((vr) => {
             const k = visible[vr.index]!;
             const rowIdx = sideRows[k]!;
-            const status = ROW_STATUS[rows.status[k]!];
-            const isRowSelected = selectedRows.has(rowIdx);
             return (
-              <div
+              <GridRow
                 key={vr.index}
-                className="group absolute inset-x-0"
-                data-status={status}
-                data-selected={selected?.k === k}
-                style={{ top: HEADER_H + vr.start, height: ROW_H }}
-              >
-                <div
-                  data-gutter-status={status}
-                  data-row-header={rowIdx >= 0 ? k : undefined}
-                  data-row-selected={isRowSelected}
-                  title={rowIdx >= 0 ? `Select row ${rowIdx + 1}` : undefined}
-                  className={`sticky left-0 z-10 flex h-full select-none items-center justify-end border-r border-b border-border/80 bg-surface-subtle pr-2 text-[11px] text-muted-foreground tabular-nums data-row-header:cursor-pointer data-[row-selected=true]:bg-signal! data-[row-selected=true]:text-card! group-data-[selected=true]:bg-signal-subtle ${gutterStatus}`}
-                  style={{ width: ROWNUM_W }}
-                >
-                  {rowIdx >= 0 ? rowIdx + 1 : ""}
-                </div>
-                {vCols.map((c) => renderCell(k, rowIdx, columns[c.index]!, c.start, c.size))}
-                {isRowSelected && <div className="pointer-events-none absolute inset-0 bg-signal/10" />}
-              </div>
+                k={k}
+                rowIdx={rowIdx}
+                top={HEADER_H + vr.start}
+                selectedCol={selected?.k === k ? selected.col : -1}
+                isRowSelected={selectedRows.has(rowIdx)}
+                vCols={vCols}
+                side={side}
+                grid={grid}
+                other={other}
+                rows={rows}
+                columns={columns}
+                hits={hits}
+                merges={merges}
+                showFormulas={showFormulas}
+              />
             );
           })}
         </div>
