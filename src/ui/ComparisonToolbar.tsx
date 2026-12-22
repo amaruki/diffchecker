@@ -1,13 +1,17 @@
 import { Badge } from "@/components/ui/badge";
 import { useId, type ReactNode } from "react";
-import { ChevronDownIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { FieldGroup, FieldLabel } from "@/components/ui/field";
-import { panel } from "./styles";
+import { toolRow } from "./styles";
 
 interface ComparisonToolbarProps {
+  /** Shown at the start of the row. */
+  lead?: ReactNode;
+  intake?: boolean;
+  compact?: boolean;
   children: ReactNode;
   actions: ReactNode;
   filter: ReactNode;
@@ -16,25 +20,25 @@ interface ComparisonToolbarProps {
   subrow?: ReactNode;
 }
 
-export function ComparisonToolbar({ children, actions, filter, customized, subrow }: ComparisonToolbarProps) {
+export function ComparisonToolbar({ lead, intake, compact, children, actions, filter, customized, subrow }: ComparisonToolbarProps) {
   return (
-    <Collapsible className={`${panel} px-2.5 py-1.5`} role="region" aria-label="Comparison controls">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        {filter && <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">{filter}</div>}
-        <CollapsibleTrigger
-          render={<Button variant="ghost" size="sm" />}
-          className="group/settings text-foreground"
-        >
-          <SlidersHorizontalIcon className="text-muted-foreground" aria-hidden />
-          Settings
-          {customized && <Badge tone="accent">Custom</Badge>}
-          <ChevronDownIcon className="text-muted-foreground motion-safe:transition-transform group-data-panel-open/settings:rotate-180" aria-hidden />
-        </CollapsibleTrigger>
-        <div className="ml-auto flex flex-wrap items-center gap-1.5 max-sm:ml-0">{actions}</div>
+    <Collapsible className="shrink-0" role="region" aria-label="Comparison controls">
+      <div className={intake ? "flex flex-wrap items-center justify-between gap-1" : toolRow}>
+        {lead}
+        {intake && <div className="flex flex-wrap items-center gap-1 max-sm:[&_button]:px-0.5">{actions}</div>}
+        <div className={compact ? "hidden min-[901px]:contents" : "contents"}>
+          {filter && <div className="mr-2 flex flex-wrap items-center gap-x-3 empty:hidden">{filter}</div>}
+          <CollapsibleTrigger render={<Button variant="ghost" size="sm" />} className={intake ? "group/settings max-sm:px-1" : "group/settings"}>
+            Settings
+            {customized && <Badge tone="accent">Custom</Badge>}
+            <ChevronDownIcon className="text-muted-foreground motion-safe:transition-transform group-data-panel-open/settings:rotate-180" aria-hidden />
+          </CollapsibleTrigger>
+          {!intake && <div className="ml-auto flex flex-wrap items-center gap-1 max-sm:ml-0">{actions}</div>}
+        </div>
       </div>
       {subrow}
-      <CollapsibleContent keepMounted>
-        <FieldGroup className="mt-2 grid items-start gap-4 border-t border-border px-1 pt-3.5 pb-2 sm:grid-cols-2 lg:grid-cols-3">
+      <CollapsibleContent keepMounted className={compact ? "max-[900px]:hidden" : undefined}>
+        <FieldGroup className="grid items-start gap-x-8 gap-y-4 border-b border-border bg-surface-subtle px-3 pt-3 pb-4 sm:grid-cols-2 lg:grid-cols-3">
           {children}
         </FieldGroup>
       </CollapsibleContent>

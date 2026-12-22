@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Icon } from "./Icon";
 
 interface NavKeys {
@@ -14,6 +15,7 @@ export const SEARCH_KEYS = { prev: { hint: "Shift+Enter", aria: "Shift+Enter" },
 interface DiffNavProps {
   onPrev: () => void;
   onNext: () => void;
+  onJump?: (index: number) => void;
   /** Number of navigation stops. */
   total: number;
   /** Index of the current stop, or -1 when the selection is not on one. */
@@ -25,7 +27,7 @@ interface DiffNavProps {
 }
 
 /** Previous / Next buttons with the position counter. Shared by both modes and by search. */
-export function DiffNav({ onPrev, onNext, total, current, noun, emptyText, keys = DIFF_KEYS }: DiffNavProps) {
+export function DiffNav({ onPrev, onNext, onJump, total, current, noun, emptyText, keys = DIFF_KEYS }: DiffNavProps) {
   const lower = noun.toLowerCase();
   return (
     <div className="flex items-center gap-2" role="group" aria-label={`${noun} navigation`}>
@@ -55,11 +57,49 @@ export function DiffNav({ onPrev, onNext, total, current, noun, emptyText, keys 
           <Icon name="down" size={14} />
         </Button>
       </div>
-      <span className="whitespace-nowrap font-mono text-xs tabular-nums" aria-live="polite">
+      <div className="whitespace-nowrap text-[13px] tabular-nums" aria-live="polite">
         {total === 0 ? (
-          <span className="font-sans text-muted-foreground">{emptyText}</span>
+          <span className="text-muted-foreground">{emptyText}</span>
+        ) : onJump ? (
+          <form
+            className="inline-flex items-center gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const field = event.currentTarget.elements.namedItem("position") as HTMLInputElement;
+              onJump(field.valueAsNumber - 1);
+              field.blur();
+            }}
+          >
+            <Input
+              key={`${current}:${total}`}
+              name="position"
+              type="number"
+              inputMode="numeric"
+              enterKeyHint="go"
+              aria-label={`Go to ${lower}`}
+              title={`Enter a ${lower} number and press Enter`}
+              min={1}
+              max={total}
+              required
+              defaultValue={current < 0 ? "" : current + 1}
+              placeholder="–"
+              className="min-h-7 px-1 text-center [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+              style={{ width: `max(44px, ${String(total).length + 2}ch)` }}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={(e) => e.currentTarget.form?.reset()}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+            <span className="text-muted-foreground">
+              of {total.toLocaleString()} <span className="max-[900px]:sr-only">{total === 1 ? lower : lower + "s"}</span>
+            </span>
+          </form>
         ) : current < 0 ? (
-          <span className="font-sans text-muted-foreground">
+          <span className="text-muted-foreground">
             0 / {total.toLocaleString()}
           </span>
         ) : (
@@ -68,7 +108,7 @@ export function DiffNav({ onPrev, onNext, total, current, noun, emptyText, keys 
             <span className="text-muted-foreground"> / {total.toLocaleString()}</span>
           </>
         )}
-      </span>
+      </div>
     </div>
   );
 }

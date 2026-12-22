@@ -3,6 +3,7 @@
  * typed arrays are transferred zero-copy, lines travel as one joined string.
  */
 import { ROW_STATUS } from "../core/pack";
+import { splitLines } from "./lines";
 import type { Range, TextDiff } from "./types";
 
 export interface PackedLines {
@@ -51,6 +52,12 @@ export function packLines(lines: string[]): PackedLines {
 
 export function lineAt(lines: PackedLines, i: number): string {
   return lines.text.slice(i === 0 ? 0 : lines.ends[i - 1]!, lines.ends[i]!);
+}
+
+/** True when the lines are those of `text` itself, and not a formatted version of it. */
+export function areSourceLines(lines: PackedLines, text: string): boolean {
+  const source = splitLines(text);
+  return source.length === lines.count && source.every((line, i) => line === lineAt(lines, i));
 }
 
 function packHighlights(perRow: Array<Range[] | undefined>): PackedHighlights {

@@ -1,4 +1,4 @@
-import { paneFrame, paneTitle, paneScroll, ghostPattern, gutterStatus } from "../styles";
+import { paneFrame, paneTitle, paneScroll, ghostPattern, gutterStatus, sideLabel } from "../styles";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { KeyboardEvent, MouseEvent, ReactNode, RefObject } from "react";
 import { ROW_STATUS } from "../../core/pack";
@@ -6,7 +6,9 @@ import { highlightsAt, lineAt, type PackedHighlights, type PackedLines, type Pac
 import type { Range } from "../../text/types";
 
 export const LINE_H = 22;
-const GUTTER_W = 52;
+export const GUTTER_W = 52;
+/** Space between the line number and the text. */
+export const TEXT_GAP = 10;
 /** Characters rendered per line; longer lines are cut with a marker (the full text is still compared). */
 export const MAX_RENDER_CHARS = 4000;
 
@@ -24,11 +26,13 @@ interface TextPaneProps {
   widthChars: number;
   selectedK: number;
   onSelect: (k: number) => void;
+  /** Edit this side at a line. The columns are the selected word, or 0 when the keyboard starts the edit. */
+  onEdit: (k: number, from: number, to: number) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
 }
 
-function renderSegments(text: string, ranges: Range[], cls: string): ReactNode {
+export function renderSegments(text: string, ranges: Range[], cls: string): ReactNode {
   if (ranges.length === 0) return text;
   const out: ReactNode[] = [];
   let pos = 0;
@@ -46,9 +50,14 @@ function renderSegments(text: string, ranges: Range[], cls: string): ReactNode {
   return out;
 }
 
-const lineLayout = "group absolute inset-x-0 flex items-center whitespace-pre";
-const lineGutter = `sticky left-0 z-1 mr-2.5 flex h-full shrink-0 select-none items-center justify-end border-r border-border/80 bg-surface-subtle pr-2 font-mono text-[11px] text-muted-foreground tabular-nums ${gutterStatus}`;
-const lineTone = {
+export const lineLayout = "group absolute inset-x-0 flex items-center whitespace-pre";
+export const lineGutter = `sticky left-0 z-1 flex h-full shrink-0 select-none items-center justify-end border-r border-border/80 bg-surface-subtle pr-2 font-mono text-[11px] text-muted-foreground tabular-nums ${gutterStatus}`;
+/** Marks the changed words of a line. */
+export const highlightClass = {
+  orig: "rounded-[2px] bg-remove-mark text-inherit",
+  mod: "rounded-[2px] bg-add-mark text-inherit",
+} as const;
+export const lineTone = {
   added: "bg-add-tint",
   removed: "bg-remove-tint",
   changed: "bg-change-tint",
@@ -68,6 +77,7 @@ export function TextPane({
   widthChars,
   selectedK,
   onSelect,
+  onEdit,
   scrollRef,
   onScroll,
 }: TextPaneProps) {
@@ -79,7 +89,7 @@ export function TextPane({
     useFlushSync: false,
   });
   const sideRows = side === "orig" ? rows.orig : rows.mod;
-  const hlClass = side === "orig" ? "rounded-[2px] bg-remove-mark text-inherit" : "rounded-[2px] bg-add-mark text-inherit";
+  const hlClass = highlightClass[side];
   const fullTitle = `${sideText} · ${fileName}`;
 
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -87,8 +97,27 @@ export function TextPane({
     if (target) onSelect(Number(target.dataset.k));
   };
 
+  const onDoubleClick = (e: MouseEvent<HTMLDivElement>) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-k]");
+    if (!row) return;
+    const content = row.querySelector("[data-line-text]");
+    const selection = window.getSelection();
+    const word = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!content || !word || !content.contains(word.startContainer)) return onEdit(Number(row.dataset.k), 0, 0);
+    const before = document.createRange();
+    before.selectNodeContents(content);
+    before.setEnd(word.startContainer, word.startOffset);
+    const from = before.toString().length;
+    onEdit(Number(row.dataset.k), from, from + word.toString().length);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || visible.length === 0) return;
+    if (event.key === "Enter" && selectedK >= 0) {
+      event.preventDefault();
+      onEdit(selectedK, 0, 0);
+      return;
+    }
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step === 0 && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
@@ -128,13 +157,9 @@ export function TextPane({
 
   return (
     <div className={paneFrame}>
-      <div className={paneTitle} data-side={side} title={fullTitle}>
-        <span className={`size-1.5 shrink-0 rounded-full ${side === "mod" ? "bg-signal" : "bg-muted-foreground/65"}`} aria-hidden />
-        <span className="shrink-0 font-medium text-foreground">{sideText}</span>
-        <span className="text-border-strong" aria-hidden>
-          /
-        </span>
-        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{fileName}</span>
+      <div className={paneTitle} title={fullTitle}>
+        <span className={sideLabel}>{sideText}</span>
+        <span className="min-w-0 truncate text-muted-foreground">{fileName}</span>
       </div>
 
       <div
@@ -151,6 +176,7 @@ export function TextPane({
           className="relative font-mono text-[12.5px] [tab-size:4]"
           style={{ height: rowV.getTotalSize(), width: `calc(${GUTTER_W}px + ${widthChars + 2}ch)`, minWidth: "100%" }}
           onClick={onClick}
+          onDoubleClick={onDoubleClick}
         >
           {rowV.getVirtualItems().map((vr) => {
             const entry = visible[vr.index]!;
@@ -159,10 +185,10 @@ export function TextPane({
               return (
                 <div
                   key={vr.index}
-                  className={`${lineLayout} border-y border-border/60 bg-surface-subtle/90 text-[11px] text-muted-foreground italic`}
+                  className={`${lineLayout} border-y border-border/60 bg-surface-subtle/90 font-sans text-xs text-muted-foreground`}
                   style={style}
                 >
-                  <span className={lineGutter} style={{ width: GUTTER_W }} />
+                  <span className={lineGutter} style={{ width: GUTTER_W, marginRight: TEXT_GAP }} />
                   <span className="pr-4">
                     ⋯ {(-entry).toLocaleString()} unchanged line{entry === -1 ? "" : "s"}
                   </span>
@@ -189,11 +215,11 @@ export function TextPane({
                 <span
                   data-gutter-status={displayStatus}
                   className={`${lineGutter} group-data-[selected=true]:bg-signal-subtle`}
-                  style={{ width: GUTTER_W }}
+                  style={{ width: GUTTER_W, marginRight: TEXT_GAP }}
                 >
                   {line >= 0 ? line + 1 : ""}
                 </span>
-                <span className="pr-4">
+                <span className="pr-4" data-line-text>
                   {status === "changed" ? renderSegments(text, highlightsAt(highlights, k), hlClass) : text}
                   {cut && <span className="text-muted-foreground"> … (line cut at {MAX_RENDER_CHARS.toLocaleString()} characters)</span>}
                 </span>
