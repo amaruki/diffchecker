@@ -326,13 +326,12 @@ try {
   await goToStart();
   await cdp.waitFor(`${firstRowNumber}?.textContent === '1' && !document.body.innerText.includes('1 set aside')`, "row 1 back in the grid");
 
-  // Opening the filter can move the virtualized first cell out of the DOM.
-  const firstCell = await cdp.eval<string>(`document.querySelector('[data-k="0"][data-c="0"]').textContent`);
+  // Customers!A1 is the only ID header, even when the virtual grid unmounts row 1.
   await cdp.clickRequired(buttonNamed("Filter"), "Filter button");
   await cdp.waitFor(`document.querySelector('input[aria-label="Value"]')`, "filter value field");
   await cdp.eval(`(() => {
     const input = document.querySelector('input[aria-label="Value"]');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(firstCell)});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'ID');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await cdp.clickRequired(buttonNamed("Apply"), "Apply filter button");
