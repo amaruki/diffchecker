@@ -1,9 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { alignByIndex, alignByKey, alignBySequence, type RowRef } from "../src/core/align";
-import { cyrb53 } from "../src/core/hash";
+import { Interner } from "../src/core/intern";
+import { alignByIndex, alignByKey, alignBySequence, type RowIds } from "../src/core/align";
 
-const refs = (sigs: string[]): RowRef[] => sigs.map((sig, index) => ({ index, sig, hash: cyrb53(sig) }));
-const pairs = (a: string[], b: string[]) => alignBySequence(refs(a), refs(b)).map((p) => [p.orig, p.mod]);
+const refs = (interner: Interner, sigs: string[]): RowIds => ({
+  index: Int32Array.from(sigs, (_, i) => i),
+  id: Int32Array.from(sigs, (sig) => interner.id(sig)),
+});
+const align = (a: string[], b: string[]) => {
+  const interner = new Interner();
+  return alignBySequence(refs(interner, a), refs(interner, b));
+};
+const pairs = (a: string[], b: string[]) => align(a, b).map((p) => [p.orig, p.mod]);
 
 describe("alignBySequence", () => {
   test("empty inputs", () => {
@@ -38,19 +45,12 @@ describe("alignBySequence", () => {
     expect(matched).toContainEqual([4, 2]);
   });
 
-  test("hash collision never pairs unequal rows as equal", () => {
-    const a: RowRef[] = [{ index: 0, sig: "one", hash: 1 }];
-    const b: RowRef[] = [{ index: 0, sig: "two", hash: 1 }];
-    // Same hash, different signature: they may pair positionally, and diffSheet then compares cells.
-    expect(alignBySequence(a, b)).toEqual([{ orig: 0, mod: 0 }]);
-  });
-
   test("50k rows with 100 inserts and 100 deletes", () => {
     const base = Array.from({ length: 50_000 }, (_, i) => `row-${i}`);
     const mod = [...base];
     for (let k = 0; k < 100; k++) mod.splice(k * 400 + 7, 1);
     for (let k = 0; k < 100; k++) mod.splice(k * 450 + 3, 0, `new-${k}`);
-    const out = alignBySequence(refs(base), refs(mod));
+    const out = align(base, mod);
     const removed = out.filter((p) => p.mod === -1).length;
     const added = out.filter((p) => p.orig === -1).length;
     const paired = out.filter((p) => p.orig !== -1 && p.mod !== -1);
@@ -61,8 +61,8 @@ describe("alignBySequence", () => {
 
 describe("alignByIndex", () => {
   test("pairs equal indexes and reports the tail", () => {
-    const a: RowRef[] = [0, 1, 2].map((index) => ({ index, sig: "", hash: 0 }));
-    const b: RowRef[] = [0, 2, 3].map((index) => ({ index, sig: "", hash: 0 }));
+    const a = Int32Array.of(0, 1, 2);
+    const b = Int32Array.of(0, 2, 3);
     expect(alignByIndex(a, b).map((p) => [p.orig, p.mod])).toEqual([
       [0, 0],
       [1, -1],

@@ -7,9 +7,11 @@ import type { Cell, DiffOptions, Row } from "./types";
  * Formatting (number formats, date formats, styles) never enters a signature.
  */
 
-type NormalizeOptions = Pick<DiffOptions, "ignoreCase" | "trimWhitespace" | "ignoreEmpty" | "compareMode">;
+export type NormalizeOptions = Pick<DiffOptions, "ignoreCase" | "trimWhitespace" | "ignoreEmpty" | "compareMode">;
+/** The options that decide which texts are equal. */
+export type TextFolding = Pick<DiffOptions, "ignoreCase" | "trimWhitespace">;
 
-function normalizeText(s: string, opts: NormalizeOptions): string {
+export function normalizeText(s: string, opts: TextFolding): string {
   let out = s;
   if (opts.trimWhitespace) out = out.trim();
   if (opts.ignoreCase) out = out.toLowerCase();
@@ -21,7 +23,7 @@ function normalizeText(s: string, opts: NormalizeOptions): string {
  * A decimal string of 15 or fewer characters has at most 15 significant digits,
  * so it skips the slower toPrecision round trip.
  */
-function canonicalNumber(n: number): string {
+export function canonicalNumber(n: number): string {
   const s = String(n);
   if (s.length <= 15 || !Number.isFinite(n)) return s;
   return String(Number(n.toPrecision(15)));
@@ -44,10 +46,12 @@ export function valueSignature(cell: Cell, opts: NormalizeOptions): string {
 }
 
 export function formulaSignature(cell: Cell, opts: NormalizeOptions): string | null {
-  if (cell.formula === undefined) return null;
-  let f = opts.trimWhitespace ? cell.formula.trim() : cell.formula;
-  if (opts.ignoreCase) f = f.toUpperCase();
-  return f;
+  return cell.formula === undefined ? null : normalizeFormula(cell.formula, opts);
+}
+
+export function normalizeFormula(formula: string, opts: NormalizeOptions): string {
+  const f = opts.trimWhitespace ? formula.trim() : formula;
+  return opts.ignoreCase ? f.toUpperCase() : f;
 }
 
 /** True when the cell should count as "no cell" under the options. */
@@ -83,8 +87,7 @@ export function rowSignature(row: Row | undefined, opts: NormalizeOptions): stri
 }
 
 /** Normalized key-column value used for key-based row matching. */
-export function keyOf(row: Row | undefined, keyColumn: number, opts: NormalizeOptions): string {
-  const cell = row?.[keyColumn];
+export function keyOf(cell: Cell | undefined, opts: NormalizeOptions): string {
   if (isAbsent(cell, opts)) return "";
   return valueSignature(cell, opts);
 }

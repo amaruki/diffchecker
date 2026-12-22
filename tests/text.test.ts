@@ -118,7 +118,7 @@ describe("JSON diff", () => {
       },
     ]);
     // Keys print sorted, so "email" precedes "name".
-    expect(d.left[3]).toBe('      "email": "ada@a.io",');
+    expect(lineAt(d.left, 3)).toBe('      "email": "ada@a.io",');
     expect(d.counts).toMatchObject({ changed: 1, added: 0, removed: 0 });
   });
 

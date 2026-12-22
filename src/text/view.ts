@@ -2,6 +2,7 @@
  * View-model helpers for the text diff: which rows are visible and where each change starts.
  * Pure functions over the packed status array, so they are unit-tested without a DOM.
  */
+import { ascending } from "../core/ascending";
 import { ROW_STATUS } from "../core/pack";
 
 export const CONTEXT_LINES = 3;
@@ -14,7 +15,7 @@ const SAME = ROW_STATUS.indexOf("same");
  */
 export function visibleLines(status: Uint8Array, onlyChanges: boolean, context = CONTEXT_LINES): Int32Array {
   const n = status.length;
-  if (!onlyChanges) return Int32Array.from({ length: n }, (_, i) => i);
+  if (!onlyChanges) return ascending(n);
   const keep = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
     if (status[k] === SAME) continue;

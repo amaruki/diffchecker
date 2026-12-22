@@ -1,10 +1,13 @@
-import { alignByIndex, alignByKey, alignBySequence, type KeyedRowRef, type RowPair, type RowRef } from "./align";
-import { cyrb53 } from "./hash";
+import { alignByIndex, alignByKey, alignBySequence, type KeyedRowRef, type RowIds, type RowPair } from "./align";
+import { ascending } from "./ascending";
 import { withoutColumns } from "./hiddenColumns";
-import { cellSignature, formulaSignature, isAbsent, keyOf, rowSignature, valueSignature } from "./normalize";
-import { withoutRows } from "./setAsideRows";
-import { forEachPresent } from "./sparse";
-import type { AlignedRow, Cell, CellDiff, CellStatus, ChangeKind, DiffCounts, DiffOptions, Row, SheetData } from "./types";
+import { keyOf } from "./normalize";
+import { cellAt } from "./pack";
+import { comparePackedRows, type GridRows } from "./packedRows";
+import type { RowComparison } from "./rowComparison";
+import { withoutRows, type ReducedSheet } from "./setAsideRows";
+import { compareRowsBySignature } from "./signatureRows";
+import type { AlignedRow, DiffCounts, DiffOptions, SheetData, WorkbookSide } from "./types";
 
 export interface SheetContentDiff {
   colCount: number;
@@ -40,106 +43,27 @@ export interface LeftOut {
 
 const NOTHING_LEFT_OUT: LeftOut = { columns: [], originalRows: [], modifiedRows: [] };
 
-interface PreparedSheet {
-  refs: RowRef[];
-  /** Signature per row index; "" for empty rows. */
-  sigs: string[];
+/** The remaining rows as rows of the packed grid. Null for a missing sheet; undefined when the sheet is not packed. */
+function gridRows(full: SheetData | null, reduced: ReducedSheet | null): GridRows | null | undefined {
+  if (!full || !reduced) return null;
+  return full.rows.grid && { grid: full.rows.grid, rows: reduced.fullIndex };
 }
 
-function prepare(sheet: SheetData | null, opts: DiffOptions): PreparedSheet {
-  const refs: RowRef[] = [];
-  const sigs: string[] = [];
-  if (!sheet) return { refs, sigs };
-  for (let r = 0; r < sheet.rows.length; r++) {
-    const sig = rowSignature(sheet.rows.at(r), opts);
-    sigs.push(sig);
-    if (opts.ignoreEmpty && sig === "") continue;
-    refs.push({ index: r, hash: cyrb53(sig), sig });
-  }
-  return { refs, sigs };
+/** The rows that take part in matching. */
+function matchedRows(comparison: RowComparison, side: WorkbookSide, opts: DiffOptions): RowIds {
+  const ids = side === "original" ? comparison.originalIds : comparison.modifiedIds;
+  const index = ascending(ids.length);
+  if (!opts.ignoreEmpty) return { index, id: ids };
+  const filled = index.filter((row) => comparison.hasCells(side, row));
+  return { index: filled, id: filled.map((row) => ids[row]!) };
 }
 
-function keyedRefs(sheet: SheetData | null, refs: RowRef[], opts: DiffOptions): KeyedRowRef[] {
-  if (!sheet) return [];
-  return refs.map((ref) => ({ index: ref.index, key: keyOf(sheet.rows.at(ref.index), opts.keyColumn, opts) }));
-}
-
-function align(orig: SheetData | null, mod: SheetData | null, a: RowRef[], b: RowRef[], opts: DiffOptions): RowPair[] {
-  switch (opts.rowMatching) {
-    case "index":
-      return alignByIndex(a, b);
-    case "key":
-      return alignByKey(keyedRefs(orig, a, opts), keyedRefs(mod, b, opts));
-    case "aligned":
-      return alignBySequence(a, b);
-  }
-}
-
-/** Collect present cells of a sparse row in ascending column order in O(populated) time. */
-function presentEntries(row: Row | undefined, opts: DiffOptions): Array<{ col: number; cell: Cell }> {
-  const out: Array<{ col: number; cell: Cell }> = [];
-  if (!row) return out;
-  forEachPresent(row, (cell, col) => {
-    if (!isAbsent(cell, opts)) out.push({ col, cell });
-  });
-  return out;
-}
-
-/**
- * CellDiffs are immutable and only (column, status, kind) distinguishes them, so equal ones are
- * shared: two unrelated workbooks produce one entry per cell, which is millions of objects.
- */
-const cellDiffs = new Map<string, CellDiff[]>();
-
-function cellDiff(col: number, status: CellStatus, kind?: ChangeKind): CellDiff {
-  const group = kind ?? status;
-  let byCol = cellDiffs.get(group);
-  if (!byCol) cellDiffs.set(group, (byCol = []));
-  return (byCol[col] ??= kind === undefined ? { col, status } : { col, status, kind });
-}
-
-/** Every present cell of a one-sided row, with the given status. */
-function oneSidedCells(row: Row | undefined, status: "added" | "removed", opts: DiffOptions): CellDiff[] {
-  const cells: CellDiff[] = [];
-  if (!row) return cells;
-  forEachPresent(row, (cell, col) => {
-    if (!isAbsent(cell, opts)) cells.push(cellDiff(col, status));
-  });
-  return cells;
-}
-
-/** Cell-by-cell comparison of two paired rows via sparse merge-join (O(|a| + |b|)). */
-export function diffRowCells(a: Row | undefined, b: Row | undefined, opts: DiffOptions): CellDiff[] {
-  const ea = presentEntries(a, opts);
-  const eb = presentEntries(b, opts);
-  const cells: CellDiff[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < ea.length || j < eb.length) {
-    const left = ea[i];
-    const right = eb[j];
-    if (left && right && left.col === right.col) {
-      if (cellSignature(left.cell, opts) !== cellSignature(right.cell, opts)) {
-        cells.push(cellDiff(left.col, "changed", changeKind(left.cell, right.cell, opts)));
-      }
-      i++;
-      j++;
-    } else if (left && (!right || left.col < right.col)) {
-      cells.push(cellDiff(left.col, "removed"));
-      i++;
-    } else if (right) {
-      cells.push(cellDiff(right.col, "added"));
-      j++;
-    }
-  }
-  return cells;
-}
-
-function changeKind(a: Cell, b: Cell, opts: DiffOptions): ChangeKind {
-  const formulaChanged = formulaSignature(a, opts) !== formulaSignature(b, opts);
-  const valueChanged = valueSignature(a, opts) !== valueSignature(b, opts);
-  if (formulaChanged && valueChanged) return "both";
-  return formulaChanged ? "formula" : "value";
+/** Reads the full sheet, because its packed grid gives one cell without decoding the row. */
+function keyedRefs(sheet: SheetData | null, reduced: ReducedSheet | null, index: Int32Array, opts: DiffOptions): KeyedRowRef[] {
+  const refs: KeyedRowRef[] = [];
+  if (!sheet || !reduced) return refs;
+  for (const row of index) refs.push({ index: row, key: keyOf(cellAt(sheet.rows, reduced.fullIndex[row]!, opts.keyColumn), opts) });
+  return refs;
 }
 
 /**
@@ -156,30 +80,47 @@ export function diffSheetContents(
   const modRows = modSheet && withoutRows(modSheet, leftOut.modifiedRows);
   const orig = origRows && withoutColumns(origRows.sheet, leftOut.columns);
   const mod = modRows && withoutColumns(modRows.sheet, leftOut.columns);
-  const pa = prepare(orig, opts);
-  const pb = prepare(mod, opts);
-  const pairs = align(origRows?.sheet ?? null, modRows?.sheet ?? null, pa.refs, pb.refs, opts);
+  const origPacked = gridRows(origSheet, origRows);
+  const modPacked = gridRows(modSheet, modRows);
+  const comparison =
+    origPacked !== undefined && modPacked !== undefined
+      ? comparePackedRows(origPacked, modPacked, opts, leftOut.columns)
+      : compareRowsBySignature(orig?.rows ?? null, mod?.rows ?? null, opts);
+  const { originalIds, modifiedIds } = comparison;
+  const a = matchedRows(comparison, "original", opts);
+  const b = matchedRows(comparison, "modified", opts);
+  const align = (): RowPair[] => {
+    switch (opts.rowMatching) {
+      case "index":
+        return alignByIndex(a.index, b.index);
+      case "key":
+        return alignByKey(keyedRefs(origSheet, origRows, a.index, opts), keyedRefs(modSheet, modRows, b.index, opts));
+      case "aligned":
+        return alignBySequence(a, b);
+    }
+  };
+  const pairs = align();
   const counts = emptyCounts();
   const rows: AlignedRow[] = new Array(pairs.length);
 
   for (let k = 0; k < pairs.length; k++) {
     const { orig: o, mod: m } = pairs[k]!;
-    const origIndex = origRows && o !== -1 ? origRows.fullIndex(o) : -1;
-    const modIndex = modRows && m !== -1 ? modRows.fullIndex(m) : -1;
+    const origIndex = origRows && o !== -1 ? origRows.fullIndex[o]! : -1;
+    const modIndex = modRows && m !== -1 ? modRows.fullIndex[m]! : -1;
     if (o === -1) {
-      const cells = oneSidedCells(mod?.rows.at(m), "added", opts);
+      const cells = comparison.addedCells(m);
       counts.addedRows++;
       counts.addedCells += cells.length;
       rows[k] = { orig: -1, mod: modIndex, status: "added", cells };
     } else if (m === -1) {
-      const cells = oneSidedCells(orig?.rows.at(o), "removed", opts);
+      const cells = comparison.removedCells(o);
       counts.removedRows++;
       counts.removedCells += cells.length;
       rows[k] = { orig: origIndex, mod: -1, status: "removed", cells };
-    } else if (pa.sigs[o] === pb.sigs[m]) {
+    } else if (originalIds[o] === modifiedIds[m]) {
       rows[k] = { orig: origIndex, mod: modIndex, status: "same" };
     } else {
-      const cells = diffRowCells(orig?.rows.at(o), mod?.rows.at(m), opts);
+      const cells = comparison.changedCells(o, m);
       counts.changedRows++;
       for (const cell of cells) {
         if (cell.status === "added") counts.addedCells++;

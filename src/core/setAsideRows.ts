@@ -1,4 +1,5 @@
 import { utils } from "xlsx";
+import { ascending } from "./ascending";
 import type { SetAsideRows, SheetData, WorkbookSide } from "./types";
 
 const NONE: readonly number[] = [];
@@ -25,8 +26,8 @@ export function swapSetAsideSides(list: readonly SetAsideRows[]): SetAsideRows[]
 
 export interface ReducedSheet {
   sheet: SheetData;
-  /** Row index in the full sheet of a row in the reduced one. */
-  fullIndex: (row: number) => number;
+  /** Row index in the full sheet of each row in the reduced one. */
+  fullIndex: Int32Array;
 }
 
 /**
@@ -34,11 +35,10 @@ export interface ReducedSheet {
  * A merge goes with them only when it covers rows that are set aside alone.
  */
 export function withoutRows(sheet: SheetData, setAside: readonly number[]): ReducedSheet {
-  if (setAside.length === 0) return { sheet, fullIndex: (row) => row };
+  if (setAside.length === 0) return { sheet, fullIndex: ascending(sheet.rows.length) };
   const removed = new Set(setAside);
   const { rows } = sheet;
-  const kept: number[] = [];
-  for (let r = 0; r < rows.length; r++) if (!removed.has(r)) kept.push(r);
+  const kept = ascending(rows.length).filter((r) => !removed.has(r));
   return {
     sheet: {
       ...sheet,
@@ -49,6 +49,6 @@ export function withoutRows(sheet: SheetData, setAside: readonly number[]): Redu
         return false;
       }),
     },
-    fullIndex: (row) => kept[row]!,
+    fullIndex: kept,
   };
 }

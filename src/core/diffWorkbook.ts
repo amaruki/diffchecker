@@ -1,11 +1,13 @@
+import { ascending } from "./ascending";
 import { diffSheetContents, emptyCounts, hasDifferences } from "./diffSheet";
-import { cyrb53 } from "./hash";
 import { hiddenColumnsOf } from "./hiddenColumns";
+import { Interner } from "./intern";
 import { rowSignature } from "./normalize";
+import { filledRowIds } from "./packedRows";
 import { setAsideRowsOf } from "./setAsideRows";
 import type { DiffCounts, DiffOptions, SheetData, SheetDiff, SheetStatus, WorkbookData, WorkbookDiff } from "./types";
 
-/** Minimum Jaccard similarity of row-hash sets for two unmatched sheets to count as a rename. */
+/** Minimum Jaccard similarity of the distinct rows for two unmatched sheets to count as a rename. */
 export const RENAME_SIMILARITY = 0.5;
 
 interface SheetPair {
@@ -14,13 +16,19 @@ interface SheetPair {
   modIndex: number;
 }
 
-function rowHashSet(sheet: SheetData, opts: DiffOptions): Set<number> {
-  const set = new Set<number>();
-  for (let r = 0; r < sheet.rows.length; r++) {
-    const sig = rowSignature(sheet.rows.at(r), opts);
-    if (sig !== "") set.add(cyrb53(sig));
-  }
-  return set;
+/** Per sheet, the ids of its distinct rows that have cells. Equal rows of any sheet share an id. */
+function distinctRows(sheets: readonly SheetData[], opts: DiffOptions): Array<Set<number>> {
+  const packed = sheets.flatMap(({ rows }) => (rows.grid ? [{ grid: rows.grid, rows: ascending(rows.length) }] : []));
+  if (packed.length === sheets.length) return filledRowIds(packed, opts);
+  const signatures = new Interner();
+  return sheets.map(({ rows }) => {
+    const ids = new Set<number>();
+    for (let r = 0; r < rows.length; r++) {
+      const sig = rowSignature(rows.at(r), opts);
+      if (sig !== "") ids.add(signatures.id(sig));
+    }
+    return ids;
+  });
 }
 
 function jaccard(a: Set<number>, b: Set<number>): number {
@@ -59,12 +67,13 @@ export function matchSheets(orig: SheetData[], mod: SheetData[], opts: DiffOptio
   const modLeft = mod.map((_, i) => i).filter((i) => !modUsed.has(i));
 
   if (origLeft.length > 0 && modLeft.length > 0) {
-    const hashesA = new Map(origLeft.map((i) => [i, rowHashSet(orig[i]!, opts)]));
-    const hashesB = new Map(modLeft.map((i) => [i, rowHashSet(mod[i]!, opts)]));
+    const rows = distinctRows([...origLeft.map((i) => orig[i]!), ...modLeft.map((i) => mod[i]!)], opts);
+    const rowsA = new Map(origLeft.map((i, k) => [i, rows[k]!]));
+    const rowsB = new Map(modLeft.map((i, k) => [i, rows[origLeft.length + k]!]));
     const candidates: Array<{ o: number; m: number; score: number }> = [];
     for (const o of origLeft) {
       for (const m of modLeft) {
-        const score = jaccard(hashesA.get(o)!, hashesB.get(m)!);
+        const score = jaccard(rowsA.get(o)!, rowsB.get(m)!);
         if (score >= RENAME_SIMILARITY) candidates.push({ o, m, score });
       }
     }
