@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Rows3Icon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,10 +56,10 @@ export function SetAsideControls({ selected, onClearSelection, setAside, onChang
         </>
       )}
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger render={<Button variant="outline" size="sm" />}>
-          <Rows3Icon aria-hidden />
-          Rows
+        <PopoverTrigger render={<Button variant="ghost" size="sm" />}>
+        Rows
           {setAsideCount > 0 && <Badge tone="accent">{setAsideCount.toLocaleString()} set aside</Badge>}
+          <ChevronDownIcon className="text-muted-foreground" aria-hidden />
         </PopoverTrigger>
         <PopoverContent className="w-[34rem]">
           <PopoverTitle className="px-3 pt-3 pb-2">Rows set aside</PopoverTitle>
@@ -130,7 +130,7 @@ function SetAsideList({
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {SIDE_LABEL[side]} {(row + 1).toLocaleString()}
                     </span>
-                    <span className="min-w-0 truncate font-mono text-xs">{rowPreview(grids[side], row, hidden)}</span>
+                    <span className="min-w-0 truncate text-xs">{rowPreview(grids[side], row, hidden)}</span>
                   </span>
                 </ComparisonCheckbox>
               </div>

@@ -1,3 +1,4 @@
+import { cellIndex, cellText, isNumeric, type PackedGrid } from "../core/pack";
 /** Maximum 0-based column index supported by Excel (.xlsx): column XFD. */
 export const MAX_COLUMN_INDEX = 16_383;
 
@@ -31,4 +32,10 @@ export function cellAddress(row: number, col: number): string {
     throw new RangeError(`Row index ${row} must be a non-negative integer.`);
   }
   return `${columnName(col)}${row + 1}`;
+}
+
+/** Text in the first row of a column, which names it in most sheets; "" when that cell is empty or holds a number or date. */
+export function headerText(grid: PackedGrid | null, column: number): string {
+  const i = grid ? cellIndex(grid, 0, column) : -1;
+  return grid && i >= 0 && !isNumeric(grid, i) ? cellText(grid, i) : "";
 }

@@ -27,13 +27,14 @@ export function SheetSearchBar({ text, onTextChange, state, stops, current, onGo
   const at = lowerBound(stops, current);
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2" role="search">
+    <div className="flex min-w-0 flex-wrap items-center gap-1" role="search">
       <div className="relative min-w-0">
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <Input
           type="search"
           aria-label="Search this sheet"
           title="Search this sheet"
+          placeholder="Find a value…"
           className="min-h-8 w-48 pl-8"
           value={text}
           onChange={(e) => onTextChange(e.currentTarget.value)}

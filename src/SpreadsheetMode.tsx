@@ -1,18 +1,17 @@
 import { Button } from "@/components/ui/button";
+import { FolderOpenIcon } from "lucide-react";
 import {
   modeLayout,
   intakeLayout,
-  inputsLayout,
+  intakeSides,
   introHeading,
   introDescription,
   introLayout,
-  intakeNote,
   errorBanner,
   infoBanner,
   resultLayout,
-  resultPlaceholder,
   spinner,
-  panel,
+  sidesRow,
 } from "./ui/styles";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { setHiddenColumns } from "./core/hiddenColumns";
@@ -60,10 +59,13 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   const [options, setOptions] = useState<DiffOptions>(DEFAULT_OPTIONS);
   const [requestedOptions, setRequestedOptions] = useState<DiffOptions | null>(null);
   const [onlyDiffs, setOnlyDiffs] = useState(false);
+  const [changedColumnsOnly, setChangedColumnsOnly] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [savedResult, setSavedResult] = useState<{ key: string; report: WorkbookReport } | null>(null);
   const [loadedFromHistory, setLoadedFromHistory] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const newPairInput = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -143,6 +145,8 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
     async (entries: Array<[Side, File]>, intent: LoadIntent) => {
       if (!client || workerError) return;
       setExpanded(false);
+      setToolsOpen(false);
+      setSampleError(null);
       setSavedResult(null);
       const read = await Promise.all(
         entries.map(async ([side, file]) => {
@@ -290,6 +294,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   // With parts left out the result view stays, because it holds the controls that bring them back.
   const isMatched = !!shown && shown.diff.identical && options.hiddenColumns.length + options.setAsideRows.length === 0;
   const isExpanded = active && expanded && !!shown && !isMatched && !savedResult;
+  const compact = shown && !isMatched && !toolsOpen;
   const exitExpanded = useCallback(() => setExpanded(false), []);
   useExpanded(resultRef, isExpanded, exitExpanded);
   const onSearch = useCallback(
@@ -309,8 +314,22 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
       const original = replaceSetAsideRows(o.setAsideRows, "original", sheet.origName, rows.original);
       return { ...o, setAsideRows: replaceSetAsideRows(original, "modified", sheet.modName, rows.modified) };
     });
-  /** Nothing loaded yet: the drop zones fill the page and the options wait. */
-  const intake = !savedResult && state.original.status === "empty" && state.modified.status === "empty";
+  const comparisonOptions = {
+    options,
+    onChange: setOptions,
+    onlyDiffs,
+    onOnlyDiffsChange: setOnlyDiffs,
+    changedColumnsOnly,
+    onChangedColumnsOnlyChange: setChangedColumnsOnly,
+  };
+  const intake = !shown && cmp.status !== "failed";
+  const empty = state.original.status === "empty" && state.modified.status === "empty";
+  const intakeStatus = () => {
+    if (state.original.status === "failed" || state.modified.status === "failed") return "Replace the invalid file to continue.";
+    if (state.original.status === "empty") return "Add the original workbook to compare.";
+    if (state.modified.status === "empty") return "Add the modified workbook to compare.";
+    return origWb && modWb ? "Comparing workbooks…" : "Reading files locally. Comparison starts automatically.";
+  };
   const originalSource = state.original.status === "ready" ? state.original.source : undefined;
   const modifiedSource = state.modified.status === "ready" ? state.modified.source : undefined;
   const captureSources =
@@ -356,7 +375,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
   });
 
   return (
-    <div className={intake ? `${modeLayout} ${intakeLayout}` : modeLayout} hidden={!active}>
+    <div className={modeLayout} hidden={!active}>
       <DropOverlay
         enabled={active && !saved.isOpen && !workerError && !isExpanded}
         names={{ original: slotName(state.original), modified: slotName(state.modified) }}
@@ -366,97 +385,90 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
       {!savedResult && (
         <>
           {intake ? (
-            <>
+            <div className={intakeLayout}>
               <div className={introLayout}>
                 <div>
                   <h1 ref={headingRef} tabIndex={-1} className={`${introHeading} focus:outline-none`}>
                     Compare spreadsheets
                   </h1>
-                  <p className={introDescription}>
-                    Inspect cell values, formulas, inserted rows, and sheet changes side by side. Runs entirely in your browser.
+                  <p id="workbook-pair-order" className={introDescription}>
+                    Choose or drop two Excel files. The first file is the original.
                   </p>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {saved.historyButton}
-                  <Button variant="outline" size="sm" disabled={!!workerError} onClick={() => void loadSample()}>
-                    Try sample workbooks
-                    <Icon name="arrow" size={14} />
+                {empty && (
+                  <Button className="max-sm:w-full" disabled={!!workerError} aria-describedby="workbook-pair-order" onClick={() => newPairInput.current?.click()}>
+                    <FolderOpenIcon aria-hidden /> Choose both files…
                   </Button>
-                </div>
+                )}
               </div>
 
-              <section className={inputsLayout} aria-label="Workbooks">
+              <section className={intakeSides} aria-label="Workbooks">
                 <FileDrop variant="intake" label="Original" side="original" slot={state.original} onFiles={onFiles} onClear={onClear} />
                 <FileDrop variant="intake" label="Modified" side="modified" slot={state.modified} onFiles={onFiles} onClear={onClear} />
               </section>
-
-              <div className={intakeNote}>
-                <p id="workbook-pair-order">
-                  Have both files ready? Select or drop two files at once — the first loads as Original, the second as Modified.
-                </p>
-                <Button variant="outline" size="xs" disabled={!!workerError} aria-describedby="workbook-pair-order" onClick={() => newPairInput.current?.click()}>
-                  Choose both files…
-                </Button>
-                {sampleError && (
-                  <p className="basis-full text-remove" role="alert">
-                    {sampleError}
+              {!empty && !workerError && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="inline-flex items-center text-sm text-muted-foreground" role="status">
+                    {isBusy && <span className={spinner} />}
+                    {intakeStatus()}
                   </p>
-                )}
-              </div>
-            </>
+                  {slowRun && isBusy && (
+                    <Button variant="outline" size="sm" onClick={() => restartEngine(false)}>Cancel and clear files</Button>
+                  )}
+                  {!isBusy && canSwap(state) && (
+                    <Button variant="ghost" size="sm" onClick={swap}>
+                      <Icon name="swap" size={14} /> Swap
+                    </Button>
+                  )}
+                </div>
+              )}
+              {sampleError && <p className="text-sm text-remove" role="alert">{sampleError}</p>}
+              <OptionsBar
+                intake
+                {...comparisonOptions}
+                actions={
+                  <>
+                    {empty && (
+                      <Button variant="link" size="sm" disabled={!!workerError} onClick={() => void loadSample()}>
+                        Try sample workbooks
+                      </Button>
+                    )}
+                    {saved.historyButton}
+                  </>
+                }
+              />
+            </div>
           ) : (
             <>
               <h1 ref={headingRef} tabIndex={-1} className="sr-only">
                 Spreadsheet comparison
               </h1>
 
-              <section
-                className={`${panel} grid grid-cols-1 divide-y divide-border min-[721px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] min-[721px]:divide-x min-[721px]:divide-y-0`}
-                aria-label="Workbooks"
-              >
-                <FileDrop variant="strip" label="Original" side="original" slot={state.original} onFiles={onFiles} onClear={onClear} />
-                <div className="hidden items-center justify-center bg-surface-subtle/50 px-1 min-[721px]:flex">
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={swap}
-                    disabled={!!workerError || !canSwap(state)}
-                    aria-label="Swap Original and Modified"
-                    title="Swap Original and Modified"
-                  >
-                    <Icon name="swap" size={14} />
-                  </Button>
-                </div>
-                <FileDrop variant="strip" label="Modified" side="modified" slot={state.modified} onFiles={onFiles} onClear={onClear} />
-              </section>
-
-              <OptionsBar
-                options={options}
-                onChange={setOptions}
-                showFilter={!!origWb && !!modWb}
-                onlyDiffs={onlyDiffs}
-                onOnlyDiffsChange={setOnlyDiffs}
-                subrow={saved.toolbarSubrow}
-                actions={
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="min-[721px]:hidden"
-                      onClick={swap}
-                      disabled={!!workerError || !canSwap(state)}
-                      title="Swap Original and Modified"
-                    >
-                      <Icon name="swap" size={14} /> Swap
-                    </Button>
-                    {saved.saveActions}
-                    {saved.historyButton}
-                    <Button size="sm" disabled={!!workerError} onClick={() => newPairInput.current?.click()} title="Choose the next two workbooks in one dialog">
-                      New comparison…
-                    </Button>
-                  </>
-                }
-              />
+              <div className={compact ? "hidden min-[901px]:contents" : "contents"}>
+                <OptionsBar
+                  {...comparisonOptions}
+                  subrow={saved.toolbarSubrow}
+                  actions={
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="min-[721px]:hidden"
+                        onClick={swap}
+                        disabled={!!workerError || !canSwap(state)}
+                        title="Swap Original and Modified"
+                      >
+                        <Icon name="swap" size={14} /> Swap
+                      </Button>
+                      {saved.saveActions}
+                      {saved.historyButton}
+                      <Button variant="outline" size="sm" disabled={!!workerError} onClick={() => newPairInput.current?.click()} title="Choose the next two workbooks in one dialog">
+                        New comparison…
+                      </Button>
+                    </>
+                  }
+                />
+              </div>
             </>
           )}
         </>
@@ -491,7 +503,7 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
 
           <div
             ref={resultRef}
-            className={isExpanded ? "fixed inset-0 z-40 flex min-w-0 flex-col gap-2 overflow-auto bg-background p-3" : intake ? "contents" : resultLayout}
+            className={isExpanded ? "fixed inset-0 z-40 flex min-w-0 flex-col overflow-auto bg-background" : intake ? "contents" : resultLayout}
           >
             {workerError && (
               <div className={`${errorBanner} items-center justify-between gap-3`} role="alert">
@@ -513,22 +525,29 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
               </div>
             )}
 
-            <section className={resultLayout} aria-label="Spreadsheet results" hidden={intake}>
-              {!workerError && cmp.status === "idle" && (
-                <IdleMessage original={state.original} modified={state.modified} onCancel={slowRun ? () => restartEngine(false) : undefined} />
-              )}
-              {cmp.status === "running" && !shown && (
-                <div className={resultPlaceholder} aria-live="polite">
-                  <span className="inline-flex items-center gap-2">
-                    <span className={spinner} /> Comparing workbooks…
-                  </span>
-                  {slowRun && (
-                    <Button variant="outline" size="xs" onClick={() => restartEngine(false)}>
-                      Cancel comparison
-                    </Button>
-                  )}
+            <div ref={setToolsHost} className="contents" />
+
+            {!intake && (
+              <section className={`${sidesRow} bg-surface-subtle ${compact ? "max-[900px]:hidden" : ""}`} aria-label="Workbooks">
+                <div className="flex min-w-0 items-stretch">
+                  <FileDrop variant="strip" label="Original" side="original" slot={state.original} onFiles={onFiles} onClear={onClear} />
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="mr-1 self-center max-[720px]:hidden"
+                    onClick={swap}
+                    disabled={!!workerError || !canSwap(state)}
+                    aria-label="Swap Original and Modified"
+                    title="Swap Original and Modified"
+                  >
+                    <Icon name="swap" size={14} />
+                  </Button>
                 </div>
-              )}
+                <FileDrop variant="strip" label="Modified" side="modified" slot={state.modified} onFiles={onFiles} onClear={onClear} />
+              </section>
+            )}
+
+            <section className={resultLayout} aria-label="Spreadsheet results" hidden={intake}>
               {cmp.status === "failed" && !workerError && (
                 <div className={errorBanner} role="alert">
                   {cmp.error}
@@ -538,7 +557,9 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
                 origWb &&
                 modWb &&
                 (isMatched ? (
-                  <MatchedState summary={summarizeWorkbook(shown.diff, origWb, modWb, options)} />
+                  <div className="workbench-scroll min-h-0 flex-1 overflow-auto">
+                    <MatchedState summary={summarizeWorkbook(shown.diff, origWb, modWb, options)} />
+                  </div>
                 ) : (
                   <DiffView
                     key={pairKeyId(pairKey)}
@@ -547,9 +568,14 @@ export function SpreadsheetMode({ active }: { active: boolean }) {
                     modified={modWb}
                     options={options}
                     onlyDiffs={onlyDiffs}
+                    changedColumnsOnly={changedColumnsOnly}
                     diffMs={shown.diffMs}
                     stale={cmp.status === "running"}
                     keysEnabled={active && !saved.isOpen}
+                    toolsHost={toolsHost}
+                    toolsOpen={toolsOpen}
+                    onToolsChange={setToolsOpen}
+                    onOnlyDiffsChange={setOnlyDiffs}
                     onHiddenColumnsChange={onHiddenColumnsChange}
                     onSetAsideRowsChange={onSetAsideRowsChange}
                     onSearch={onSearch}
@@ -573,37 +599,4 @@ function pairKeyId(pair: object): number {
   let id = pairIds.get(pair);
   if (id === undefined) pairIds.set(pair, (id = nextPairId++));
   return id;
-}
-
-/** What the comparison waits for: files being read, or the missing side. */
-function IdleMessage({ original, modified, onCancel }: { original: SlotState; modified: SlotState; onCancel?: () => void }) {
-  const reading = [original, modified].flatMap((s) => (s.status === "parsing" ? [s.fileName] : []));
-  if (reading.length > 0) {
-    return (
-      <div className={resultPlaceholder} aria-live="polite">
-        <span className="inline-flex items-center gap-2">
-          <span className={spinner} /> Reading <strong className="font-mono text-foreground">{reading.join(" and ")}</strong>…
-        </span>
-        {onCancel && (
-          <Button variant="outline" size="xs" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-      </div>
-    );
-  }
-  if (original.status === "failed" || modified.status === "failed") {
-    return <p className={resultPlaceholder}>Replace the workbook with the error to continue.</p>;
-  }
-  if (original.status === "ready" && modified.status === "ready") {
-    return (
-      <p className={resultPlaceholder} aria-live="polite">
-        <span className="inline-flex items-center gap-2">
-          <span className={spinner} /> Comparing workbooks…
-        </span>
-      </p>
-    );
-  }
-  const missing = original.status === "empty" ? "Original" : "Modified";
-  return <p className={resultPlaceholder}>Add the {missing.toLowerCase()} workbook to start the comparison.</p>;
 }

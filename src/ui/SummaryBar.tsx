@@ -1,16 +1,8 @@
-import { Badge } from "@/components/ui/badge";
-import { summaryFrame, summaryRow, divider, kbdKey } from "./styles";
-import type { ReactNode } from "react";
+import { ChevronUpIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import type { PackedSheetDiff, PackedWorkbookDiff } from "../core/pack";
-import { plural, rowDiffCount } from "./summary";
-
-interface SummaryBarProps {
-  diff: PackedWorkbookDiff;
-  sheet: PackedSheetDiff;
-  diffMs: number;
-  /** Previous / Next controls, shown at the start of the current-sheet line. */
-  nav: ReactNode;
-}
+import { plural } from "./summary";
 
 const STAT_TONE = {
   add: "text-add",
@@ -18,111 +10,76 @@ const STAT_TONE = {
   chg: "text-change",
 } as const;
 
-export function Stat({ kind, sign, value, unit }: { kind: "add" | "rem" | "chg"; sign: string; value: number; unit: string }) {
+export function Stat({ kind, sign, value, unit }: { kind: keyof typeof STAT_TONE; sign: string; value: number; unit: string }) {
   if (value === 0) return null;
   return (
-    <span className={`inline-flex items-baseline gap-1 font-mono text-xs font-medium tabular-nums ${STAT_TONE[kind]}`}>
-      <span>
-        {sign}
-        {value.toLocaleString()}
-      </span>
-      <span className="font-sans font-normal opacity-85">{value === 1 ? unit : `${unit}s`}</span>
+    <span className={`whitespace-nowrap tabular-nums ${STAT_TONE[kind]}`}>
+      {sign}
+      {value.toLocaleString()} {value === 1 ? unit : `${unit}s`}
     </span>
   );
 }
 
-function StatGroup({
-  added,
-  removed,
-  changed,
-  unit,
-}: {
-  added: number;
-  removed: number;
-  changed: number;
-  unit: string;
-}) {
+function StatGroup({ added, removed, changed, unit }: { added: number; removed: number; changed: number; unit: string }) {
   if (added === 0 && removed === 0 && changed === 0) return null;
   return (
-    <span className="inline-flex items-baseline gap-1.5 font-mono text-xs tabular-nums">
-      <span className="inline-flex items-baseline gap-1.5 font-medium">
-        {added > 0 && <span className="text-add">+{added.toLocaleString()}</span>}
-        {removed > 0 && <span className="text-remove">−{removed.toLocaleString()}</span>}
-        {changed > 0 && <span className="text-change">~{changed.toLocaleString()}</span>}
-      </span>
-      <span className="font-sans text-muted-foreground">{unit}</span>
+    <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap tabular-nums">
+      {added > 0 && <span className="text-add">+{added.toLocaleString()}</span>}
+      {removed > 0 && <span className="text-remove">−{removed.toLocaleString()}</span>}
+      {changed > 0 && <span className="text-change">~{changed.toLocaleString()}</span>}
+      <span className="text-muted-foreground">{unit}</span>
     </span>
   );
 }
 
-export function SummaryBar({ diff, sheet, diffMs, nav }: SummaryBarProps) {
-  const t = diff.totals;
+/** Difference counts of the current sheet. */
+export function SheetSummary({ sheet, filtered }: { sheet: PackedSheetDiff; filtered: boolean }) {
   const c = sheet.counts;
-  const changedSheets = diff.sheets.filter((s) => !s.identical).length;
-  const sheetDiffs = rowDiffCount(c);
-  const multiSheet = diff.sheets.length > 1;
-
   return (
-    <div className={summaryFrame}>
-      <div className={summaryRow}>
-        {nav}
-        <span className={divider} />
-        <span className="font-medium text-foreground tabular-nums">
-          {sheetDiffs === 0 ? "No differences in this sheet" : `${plural(sheetDiffs, "difference")} in sheet`}
+    <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 px-2 text-[13px]">
+      <span className="text-muted-foreground">{filtered ? "All sheet rows:" : "Rows:"}</span>
+      {c.addedRows > 0 && <span className="text-add">{c.addedRows.toLocaleString()} added</span>}
+      {c.removedRows > 0 && <span className="text-remove">{c.removedRows.toLocaleString()} removed</span>}
+      {c.changedRows > 0 && <span className="text-change">{c.changedRows.toLocaleString()} edited</span>}
+      <StatGroup added={c.addedCells} removed={c.removedCells} changed={c.changedCells} unit="cells" />
+      {!c.addedRows && !c.removedRows && !c.changedRows && <span>Unchanged</span>}
+      {c.mergeChanges > 0 && (
+        <span className="max-h-16 overflow-auto text-change wrap-anywhere">
+          {plural(c.mergeChanges, "merge")}:
+          {sheet.mergesAdded.map((r) => ` +${r}`).join("")}
+          {sheet.mergesRemoved.map((r) => ` −${r}`).join("")}
         </span>
-        <div className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <StatGroup added={c.addedRows} removed={c.removedRows} changed={c.changedRows} unit="rows" />
-          <StatGroup added={c.addedCells} removed={c.removedCells} changed={c.changedCells} unit="cells" />
-        </div>
-        {c.mergeChanges > 0 && (
-          <Badge tone="chg" className="whitespace-normal wrap-anywhere">
-            merges:
-            {sheet.mergesAdded.map((r) => ` +${r}`).join("")}
-            {sheet.mergesRemoved.map((r) => ` −${r}`).join("")}
-          </Badge>
-        )}
-        <div className="ml-auto flex items-center gap-3">
-          <KeyHint />
-          {!multiSheet && (
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{Math.round(diffMs)} ms</span>
-          )}
-        </div>
-      </div>
-
-      {multiSheet && (
-        <div className={`${summaryRow} border-t border-border bg-surface-subtle/50 py-1.5 text-muted-foreground`}>
-          <span className="tabular-nums">
-            Workbook: <strong className="font-medium text-foreground">{changedSheets}</strong> of {plural(diff.sheets.length, "sheet")} differ
-          </span>
-          {t.addedSheets > 0 && <Stat kind="add" sign="+" value={t.addedSheets} unit="sheet" />}
-          {t.removedSheets > 0 && <Stat kind="rem" sign="−" value={t.removedSheets} unit="sheet" />}
-          {t.renamedSheets > 0 && (
-            <span className="inline-flex items-baseline gap-1 font-mono text-xs font-medium text-change tabular-nums">
-              <span>~{t.renamedSheets.toLocaleString()}</span>
-              <span className="font-sans font-normal opacity-85">renamed</span>
-            </span>
-          )}
-          <span className={divider} />
-          <div className="inline-flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <StatGroup added={t.addedRows} removed={t.removedRows} changed={t.changedRows} unit="rows" />
-            <StatGroup added={t.addedCells} removed={t.removedCells} changed={t.changedCells} unit="cells" />
-          </div>
-          {diff.sheetOrderChanged && <span className="text-muted-foreground">sheet order changed</span>}
-          <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums">{Math.round(diffMs)} ms</span>
-        </div>
       )}
-    </div>
+    </p>
   );
 }
 
-/** Shortcut reminder; hidden on touch devices, where it does not apply. */
-export function KeyHint() {
+/** Difference counts of the whole workbook. */
+export function WorkbookSummary({ diff, diffMs }: { diff: PackedWorkbookDiff; diffMs: number }) {
+  const t = diff.totals;
+  const changedSheets = diff.sheets.filter((s) => !s.identical).length;
+  const time = <span className="px-3 text-xs text-muted-foreground tabular-nums">{Math.round(diffMs).toLocaleString()} ms</span>;
+  if (diff.sheets.length === 1) return <div className="flex items-center">{time}</div>;
   return (
-    <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground min-[901px]:pointer-fine:inline-flex">
-      <kbd className={kbdKey}>n</kbd>
-      <span>next</span>
-      <kbd className={kbdKey}>p</kbd>
-      <span>prev</span>
-    </span>
+    <Popover>
+      <PopoverTrigger render={<Button variant="ghost" size="sm" />} className="rounded-none border-l-border tabular-nums">
+        {changedSheets.toLocaleString()} of {plural(diff.sheets.length, "sheet")} differ
+        <ChevronUpIcon aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent className="flex w-72 flex-col gap-2 p-4 text-[13px]">
+        <div className="flex items-center justify-between">
+          <PopoverTitle>Workbook summary</PopoverTitle>
+          {time}
+        </div>
+        <div className="flex flex-wrap gap-x-3">
+          <Stat kind="add" sign="+" value={t.addedSheets} unit="sheet" />
+          <Stat kind="rem" sign="−" value={t.removedSheets} unit="sheet" />
+          {t.renamedSheets > 0 && <span className="text-change">{t.renamedSheets.toLocaleString()} renamed</span>}
+          {diff.sheetOrderChanged && <span>Sheet order changed</span>}
+        </div>
+        <StatGroup added={t.addedRows} removed={t.removedRows} changed={t.changedRows} unit="rows" />
+        <StatGroup added={t.addedCells} removed={t.removedCells} changed={t.changedCells} unit="cells" />
+      </PopoverContent>
+    </Popover>
   );
 }

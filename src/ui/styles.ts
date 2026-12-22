@@ -50,10 +50,3 @@ export const ghostPattern = "[background-image:var(--hatch)]";
 
 export const gutterStatus =
   "group-data-[selected=true]:font-semibold group-data-[selected=true]:text-signal group-data-[status=added]:border-l-[3px] group-data-[status=added]:border-l-add group-data-[status=removed]:border-l-[3px] group-data-[status=removed]:border-l-remove group-data-[status=changed]:border-l-[3px] group-data-[status=changed]:border-l-change";
-
-export const panel = "min-w-0 rounded-lg border border-border bg-card";
-export const inputsLayout = "grid min-w-0 grid-cols-1 gap-3 min-[721px]:grid-cols-2";
-export const intakeNote = "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border/80 pt-3.5 text-xs text-muted-foreground";
-export const divider = "hidden h-3.5 w-px shrink-0 bg-border min-[721px]:block";
-export const summaryFrame = panel + " flex flex-col";
-export const summaryRow = "flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-2 text-xs";
