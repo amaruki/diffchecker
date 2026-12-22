@@ -38,6 +38,18 @@ describe("state machine", () => {
     expect(next?.original).toMatchObject({ status: "ready", fileName: "a2.xlsx" });
   });
 
+  test("progress updates only the file being read, and keeps the comparison state", () => {
+    const s = run(
+      { type: "FILE_SELECTED", side: "original", fileName: "a.xlsx", requestId: 1 },
+      { type: "FILE_SELECTED", side: "modified", fileName: "b.xlsx", requestId: 2 },
+      { type: "PARSE_PROGRESS", side: "original", requestId: 1, percent: 40 },
+    );
+    expect(s.original).toMatchObject({ status: "parsing", percent: 40 });
+    expect(s.modified).toMatchObject({ status: "parsing", percent: null });
+    expect(transition(s, { type: "PARSE_PROGRESS", side: "original", requestId: 9, percent: 50 })).toBeNull();
+    expect(transition(run(...bothReady), { type: "PARSE_PROGRESS", side: "original", requestId: 1, percent: 50 })).toBeNull();
+  });
+
   test("ignores a stale diff result", () => {
     const s = run(...bothReady, { type: "DIFF_STARTED", requestId: 3 }, { type: "DIFF_STARTED", requestId: 4 });
     expect(transition(s, { type: "DIFF_SUCCEEDED", requestId: 3, diff, diffMs: 1 })).toBeNull();

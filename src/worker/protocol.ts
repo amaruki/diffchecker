@@ -42,6 +42,8 @@ export type WorkerRequest =
 
 /** Worker → main thread, for the state machine. */
 export type WorkerResponse =
+  /** Sent when the whole percentage changes. */
+  | { type: "load-progress"; id: number; side: Side; percent: number }
   | { type: "loaded"; id: number; side: Side; workbook: PackedWorkbook; parseMs: number }
   | { type: "load-error"; id: number; side: Side; message: string }
   | { type: "diffed"; id: number; diff: PackedWorkbookDiff; diffMs: number }

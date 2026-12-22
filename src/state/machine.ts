@@ -14,7 +14,8 @@ import type { Side } from "../worker/protocol";
 
 export type SlotState =
   | { status: "empty" }
-  | { status: "parsing"; fileName: string; requestId: number; source?: File }
+  /** `percent` is null while the file waits for the other one: the worker reads one at a time. */
+  | { status: "parsing"; fileName: string; requestId: number; percent: number | null; source?: File }
   | { status: "ready"; fileName: string; workbook: PackedWorkbook; parseMs: number; source?: File }
   | { status: "failed"; fileName: string; error: string };
 
@@ -34,6 +35,7 @@ export interface AppState {
 export type AppEvent =
   | { type: "FILE_SELECTED"; side: Side; fileName: string; requestId: number; source?: File }
   | { type: "FILE_REJECTED"; side: Side; fileName: string; error: string }
+  | { type: "PARSE_PROGRESS"; side: Side; requestId: number; percent: number }
   | { type: "PARSE_SUCCEEDED"; side: Side; requestId: number; workbook: PackedWorkbook; parseMs: number }
   | { type: "PARSE_FAILED"; side: Side; requestId: number; error: string }
   | { type: "FILE_CLEARED"; side: Side }
@@ -69,11 +71,18 @@ export function transition(state: AppState, event: AppEvent): AppState | null {
         status: "parsing",
         fileName: event.fileName,
         requestId: event.requestId,
+        percent: null,
         source: event.source,
       });
 
     case "FILE_REJECTED":
       return withSlot(state, event.side, { status: "failed", fileName: event.fileName, error: event.error });
+
+    case "PARSE_PROGRESS": {
+      const slot = state[event.side];
+      if (slot.status !== "parsing" || slot.requestId !== event.requestId) return null;
+      return { ...state, [event.side]: { ...slot, percent: event.percent } };
+    }
 
     case "PARSE_SUCCEEDED":
     case "PARSE_FAILED": {
