@@ -62,7 +62,7 @@ export function ThemeSwitcher() {
       role="radiogroup"
       aria-label="Theme"
       onKeyDown={onKeyDown}
-      className="inline-flex shrink-0 items-center rounded-lg border border-border/70 bg-muted p-0.5"
+      className="inline-flex shrink-0 items-center"
     >
       {THEME_ORDER.map((value) => {
         const { label, short, icon: ThemeIcon } = THEMES[value];
@@ -78,7 +78,7 @@ export function ThemeSwitcher() {
             tabIndex={checked ? 0 : -1}
             data-theme-option={value}
             onClick={() => selectTheme(value)}
-            className="inline-flex size-7 items-center justify-center rounded-[5px] text-muted-foreground outline-none motion-safe:transition-[color,background-color,box-shadow] motion-safe:duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 aria-checked:bg-card aria-checked:text-foreground aria-checked:shadow-2xs pointer-coarse:size-11"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none motion-safe:transition-[color,background-color] motion-safe:duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 aria-checked:bg-muted aria-checked:text-foreground pointer-coarse:size-11"
           >
             <ThemeIcon className="size-3.5" aria-hidden />
             <span className="sr-only">{short}</span>

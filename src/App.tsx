@@ -1,16 +1,16 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LockKeyholeIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
-import { Icon } from "./ui/Icon";
 import { SpreadsheetMode } from "./SpreadsheetMode";
 import { TextMode } from "./ui/text/TextMode";
 import { ThemeSwitcher } from "./ui/ThemeSwitcher";
 
 type Mode = "sheet" | "text";
 
-const MODES: Array<{ id: Mode; label: string; hash: string; icon: "sheet" | "code" }> = [
-  { id: "sheet", label: "Spreadsheet", hash: "", icon: "sheet" },
-  { id: "text", label: "Text & JSON", hash: "#text", icon: "code" },
+const MODES: Array<{ id: Mode; label: string; hash: string }> = [
+  { id: "sheet", label: "Spreadsheet", hash: "" },
+  { id: "text", label: "Text & JSON", hash: "#text" },
 ];
 
 const modeFromHash = (): Mode => (window.location.hash === "#text" ? "text" : "sheet");
@@ -50,43 +50,35 @@ export function App() {
       }}
       className="flex min-h-dvh flex-col min-[901px]:[@media(min-height:720px)]:h-dvh"
     >
-      <header className="shrink-0 border-b border-border bg-card">
-        <div className="mx-auto grid max-w-[112rem] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-2 min-[721px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] min-[721px]:px-[clamp(1rem,2.5vw,2rem)]">
-          <div className="flex min-h-8 items-center gap-2">
-            <span className="grid size-6 shrink-0 place-items-center rounded-[5px] bg-primary text-primary-foreground" aria-hidden>
-              <Icon name="logo" size={14} />
-            </span>
-            <span className="text-[15px] font-semibold tracking-tight text-foreground">Diffcheck</span>
-          </div>
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 border-b sm:gap-x-6 border-border bg-card px-4 sm:px-6">
+        <span className="flex items-center gap-2 text-base font-semibold tracking-tight">
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect width="24" height="24" rx="5" fill="#181a1f" />
+            <rect x="4.5" y="5.5" width="6.5" height="13" rx="1" stroke="#e5e7eb" strokeWidth="1.6" />
+            <rect x="13" y="5.5" width="6.5" height="13" rx="1" stroke="#60a5fa" strokeWidth="1.6" />
+          </svg>
+          Diffcheck
+        </span>
 
-          <TabsList
-            className="col-span-2 row-start-2 w-full min-[721px]:col-span-1 min-[721px]:row-start-auto min-[721px]:w-auto"
-            aria-label="Comparison type"
-          >
-            {MODES.map((m) => (
-              <TabsTrigger key={m.id} value={m.id} className="min-[721px]:px-4">
-                <Icon name={m.icon} size={14} />
-                {m.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+        <TabsList className="max-[699px]:order-last max-[699px]:basis-full" aria-label="Comparison type">
+          {MODES.map((m) => (
+            <TabsTrigger key={m.id} value={m.id}>
+              {m.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-          <div className="flex min-w-0 items-center gap-3 justify-self-end">
-            <p
-              className="hidden items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground min-[420px]:flex [&_svg]:shrink-0"
-              title="Files stay in your browser — nothing is uploaded"
-            >
-              <Icon name="lock" size={13} />
-              <span className="hidden min-[560px]:inline">Local only</span>
-              <span className="min-[560px]:hidden" aria-hidden>Local</span>
-              <span className="sr-only">Files stay in your browser</span>
-            </p>
-            <ThemeSwitcher />
-          </div>
+        <div className="ml-auto flex min-h-11 min-w-0 items-center gap-3">
+          <p className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground" title="Files stay in your browser">
+            <LockKeyholeIcon className="size-3.5 max-[359px]:hidden" aria-hidden />
+            <span className="max-sm:hidden">Files stay in your browser</span>
+            <span className="sm:hidden max-[359px]:sr-only">Local only</span>
+          </p>
+          <ThemeSwitcher />
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[112rem] min-w-0 flex-1 flex-col px-3 pt-3 pb-4 min-[901px]:min-h-0 min-[721px]:px-[clamp(1rem,2.5vw,2rem)]">
+      <main className="flex w-full min-w-0 flex-1 flex-col min-[901px]:min-h-0">
         <TabsContent value="sheet" keepMounted className="flex min-w-0 flex-1 flex-col min-[901px]:min-h-0">
           <ErrorBoundary scope="Spreadsheet mode">
             <SpreadsheetMode active={mode === "sheet"} />

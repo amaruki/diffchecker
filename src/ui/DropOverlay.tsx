@@ -1,7 +1,6 @@
 import { sideLabel } from "./styles";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { Side } from "../worker/protocol";
-import { Icon } from "./Icon";
 
 interface DropOverlayProps {
   /** Only the visible mode (and when no modal dialog is open) listens. */
@@ -13,7 +12,7 @@ interface DropOverlayProps {
 }
 
 const dropTarget =
-  "flex min-h-0 flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-border-strong bg-card/95 px-6 text-center shadow-sm motion-safe:transition-[border-color,background-color] [&>*]:pointer-events-none data-[over=true]:border-signal data-[over=true]:bg-signal-subtle/80";
+  "flex min-h-0 flex-col items-center justify-center gap-1.5 rounded-md border-2 border-dashed border-border-strong bg-card/95 px-6 text-center motion-safe:transition-[border-color,background-color] [&>*]:pointer-events-none data-[over=true]:border-signal data-[over=true]:bg-signal-subtle/80";
 
 const SIDES: Side[] = ["original", "modified"];
 
@@ -99,13 +98,10 @@ export function DropOverlay({ enabled, names, onFiles }: DropOverlayProps) {
 
   return (
     <div
-      className={`fixed inset-0 z-50 grid min-h-0 gap-3 bg-background/85 p-4 backdrop-blur-xs ${pair ? "grid-cols-1" : "grid-cols-1 grid-rows-2 min-[721px]:grid-cols-2 min-[721px]:grid-rows-1"}`}
+      className={`fixed inset-0 z-50 grid min-h-0 gap-3 bg-background/90 p-4 ${pair ? "grid-cols-1" : "grid-cols-1 grid-rows-2 min-[721px]:grid-cols-2 min-[721px]:grid-rows-1"}`}
     >
       {pair ? (
         <div className={dropTarget} data-over="true" onDragOver={(e) => e.preventDefault()} onDrop={onDrop("original")}>
-          <span className="grid size-10 place-items-center rounded-lg border border-signal/30 bg-card text-signal">
-            <Icon name="upload" size={18} />
-          </span>
           <span className="text-base font-semibold text-foreground wrap-anywhere">
             {dragCount === 2 ? "Drop to compare both files" : `Drop to compare the first 2 of ${dragCount} files`}
           </span>
@@ -126,7 +122,7 @@ export function DropOverlay({ enabled, names, onFiles }: DropOverlayProps) {
             onDragLeave={() => setOver((cur) => (cur === side ? null : cur))}
             onDrop={onDrop(side)}
           >
-            <span className={sideLabel} data-side={side}>
+            <span className={sideLabel}>
               {side === "original" ? "Original" : "Modified"}
             </span>
             <span className="text-base font-semibold text-foreground wrap-anywhere">
