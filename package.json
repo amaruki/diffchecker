@@ -1,6 +1,5 @@
 {
   "name": "diffchecker",
-  "version": "1.0.0",
   "private": true,
   "description": "Privacy-first, local-only browser diff tool for Excel (.xlsx/.xlsm), Text, and JSON.",
   "license": "MIT",

@@ -1,0 +1,14 @@
+{
+  "name": "diffchecker",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./dist"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "keep_vars": true,
+  "build": {
+    "command": "node -e \"if (process.env.WORKERS_CI === '1' && process.env.WORKERS_CI_BRANCH === 'main') throw Error('Publish a GitHub Release instead of deploying main')\""
+  }
+}

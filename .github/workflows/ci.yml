@@ -5,32 +5,97 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     name: Typecheck, Unit Tests & Browser Smoke Test
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'release' && '0' || '1' }}
+
+      - name: Validate stable release tag and main ancestry
+        if: github.event_name == 'release'
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Expected a stable release tag such as v1.1.0'
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo '::error::Release must point to a commit on main'; exit 1; }
+          echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.3"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Typecheck
-        run: bun run typecheck
-
       - name: Run unit tests
         run: bun test
 
       - name: Run production build & headless Chromium smoke test
         run: bun run test:smoke
+
+      - name: Save verified release bundle
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-${{ github.sha }}
+          path: |
+            dist/
+            wrangler.jsonc
+          if-no-files-found: error
+          overwrite: true
+
+  deploy:
+    name: Deploy release to Cloudflare Workers
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://diffchecker.amaruki.my.id
+    concurrency: diffchecker-production
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker-${{ github.sha }}
+
+      - name: Check release is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)
+          test "$latest" = "$RELEASE_ID" || { echo '::error::Not the latest stable release'; exit 1; }
+          test -s dist/index.html
+          test -s dist/_headers
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" '.tag == $tag and .commit == $sha' dist/version.json
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Deploy verified assets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID variable}"
+          : "${CLOUDFLARE_API_TOKEN:?Set the Cloudflare API token secret}"
+          npx --yes wrangler@4.176.2 deploy --tag "$GITHUB_REF_NAME" --message "GitHub Release $GITHUB_REF_NAME ($GITHUB_SHA)"

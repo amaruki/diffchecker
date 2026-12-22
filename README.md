@@ -154,7 +154,22 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture n
 
 ## Deployment & HTTP Security Headers
 
-`bun run build` outputs a static bundle to `dist/` with a strict `<meta http-equiv="Content-Security-Policy">` tag. Because Dedicated Web Workers (`/assets/*.worker-*.js`) only inherit CSP from HTTP response headers (not HTML `<meta>` tags), configure your static host to serve all assets with the headers defined in [`vite.config.ts`](vite.config.ts):
+Pushes to `main` and pull requests run [CI](.github/workflows/ci.yml) without deploying. A tag push, draft, or prerelease alone does not deploy.
+
+### One-time setup
+
+1. In Cloudflare **Workers & Pages → diffchecker → Settings → Builds**, [disconnect the Git repository](https://developers.cloudflare.com/workers/ci-cd/builds/#disconnecting-builds). Keep the Worker and its domain. Until disconnected, Workers Builds can still start on a push; [Wrangler](wrangler.jsonc) rejects its direct `main` deploy.
+2. In GitHub **Settings → Environments → production**, allow release tags matching `v*`. Set the environment variable `CLOUDFLARE_ACCOUNT_ID` and the environment secret `CLOUDFLARE_API_TOKEN`. Use a [Cloudflare token](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) scoped to the target account with Workers Scripts edit access. Keep the custom domain in Cloudflare.
+
+### Publish a version
+
+1. Move the changes from **Unreleased** in [CHANGELOG.md](CHANGELOG.md) into a dated version section and merge it into `main`. Wait for CI to pass.
+2. [Publish a GitHub Release](https://github.com/amaruki/diffchecker/releases/new) for the tested commit. Create a new stable SemVer tag, e.g. `v1.1.0`, and mark it as the latest release. The tag is the version; no package version bump is needed.
+3. CI checks the release commit is on `main`, tests it, then deploys the verified bundle to the `diffchecker` Worker without rebuilding. Check [/version.json](https://diffchecker.amaruki.my.id/version.json) for the tag and commit. Older releases cannot replace the latest release on a rerun.
+
+### Security headers
+
+`bun run build` emits `dist/_headers` for Cloudflare alongside the HTML CSP. Dedicated Web Workers require HTTP headers, not just HTML meta tags. Other hosts should apply the same headers from [vite.config.ts](vite.config.ts) to all assets:
 
 - `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
 - `X-Frame-Options`: `DENY`

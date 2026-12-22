@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Production deployments now use the latest published stable GitHub Release instead of pushes to `main`. Release builds expose the version and commit at `/version.json`.
 - **Layout:** The panes now run to the window edges instead of sitting in a stack of boxes, so more rows fit on the screen. File names are directly above their panes, the selected cell shows in a bar above the grid, and the sheet tabs are at the bottom.
 - **Column names and widths:** The text of the first row shows beside the column letters, so it stays in view deep in a sheet. Columns fit their content, from 72 to 320 px wide.
 - **Cells:** Numbers and dates align to the right, and text uses IBM Plex Sans, which draws `I`, `l`, and `1` differently. When a changed cell is too narrow, the old value is cut before the new one.
