@@ -73,7 +73,8 @@ export function TextMode({ active }: { active: boolean }) {
   const [navHost, setNavHost] = useState<HTMLDivElement | null>(null);
   const pairInput = useRef<HTMLInputElement>(null);
   const readId = useRef(0);
-  const requestInputsRef = useRef<Map<number, ComparedInputs>>(new Map());
+  /** The inputs of the last request. Only that one can still give a result. */
+  const lastRequest = useRef<{ id: number; inputs: ComparedInputs } | null>(null);
   /** The side whose pane is an editor while a result is shown. View state only; the comparison does not depend on it. */
   const [editing, setEditing] = useState<{ side: Side; start: LinePosition | null } | null>(null);
   /** How the inputs last changed. Typing continues in the pane when the result appears; a paste or a file shows only the result. */
@@ -89,20 +90,14 @@ export function TextMode({ active }: { active: boolean }) {
     };
     const c = new TextWorkerClient((msg) => {
       if (msg.type === "diffed") {
-        const inputs = requestInputsRef.current.get(msg.id);
-        requestInputsRef.current.delete(msg.id);
-        if (inputs) setCompared(inputs);
+        if (lastRequest.current?.id === msg.id) setCompared(lastRequest.current.inputs);
         dispatch({ type: "DIFF_SUCCEEDED", requestId: msg.id, diff: msg.diff, diffMs: msg.diffMs });
       } else {
-        requestInputsRef.current.delete(msg.id);
         dispatch({ type: "DIFF_FAILED", requestId: msg.id, error: msg.message });
       }
     }, onCrash);
     setClient(c);
-    return () => {
-      requestInputsRef.current.clear();
-      c.terminate();
-    };
+    return () => c.terminate();
   }, [workerGeneration]);
 
   useEffect(() => {
@@ -116,10 +111,13 @@ export function TextMode({ active }: { active: boolean }) {
     const timer = setTimeout(() => {
       setPendingDebounce(false);
       const id = client.diff(inputs.original, inputs.modified, options);
-      requestInputsRef.current.set(id, {
-        original: { name: names.original, text: inputs.original.text },
-        modified: { name: names.modified, text: inputs.modified.text },
-      });
+      lastRequest.current = {
+        id,
+        inputs: {
+          original: { name: names.original, text: inputs.original.text },
+          modified: { name: names.modified, text: inputs.modified.text },
+        },
+      };
       dispatch({ type: "DIFF_STARTED", requestId: id });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
