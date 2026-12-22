@@ -4,6 +4,7 @@ import { canonicalNumber } from "../normalize";
 import { TYPE_INDEX, type CellSink, type PackedGrid, type StoredType } from "../pack";
 import { addMomentToHash, hashValue, seedOfType } from "../valueHash";
 import { MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_WORKBOOK_CHARS } from "./limits";
+import { movableFormula, type SharedFormula, type SharedFormulas } from "./sharedFormula";
 import type { SharedText } from "./sharedText";
 
 /**
@@ -18,7 +19,10 @@ const ascii = (text: string): Uint8Array => encoder.encode(text);
 const VALUE_END = ascii("</v></c>");
 const INLINE_START = ascii("<is><t>");
 const INLINE_END = ascii("</t></is></c>");
-const FORMULA_START = ascii("<f>");
+const FORMULA_START = ascii("<f");
+const SHARED = ascii("t=\"shared\"");
+const SHARED_ID = ascii("si=\"");
+const SHARED_RANGE = ascii("ref=\"");
 const FORMULA_END = ascii("</f>");
 const VALUE_START = ascii("<v>");
 const ROW_END = ascii("</row>");
@@ -204,12 +208,15 @@ export class RowReader implements CellSink {
   private rawChars = 0;
   private readonly formula: ByteColumn;
   private formulaChars = 0;
+  /** Shared formulas that the row in progress defines. They count only when the whole row is read. */
+  private rowFormulas: Array<{ id: string; formula: SharedFormula }> = [];
 
   /** `firstRow` is the row of the worksheet that becomes row 0 of the grid. */
   constructor(
     private readonly bytes: Uint8Array,
     private readonly context: RowContext,
     private readonly firstRow: number,
+    private readonly shared: SharedFormulas,
   ) {
     const scratch = context.scratchFor(bytes.length);
     this.lastRow = firstRow - 1;
@@ -225,6 +232,16 @@ export class RowReader implements CellSink {
 
   /** Reads the row whose "<row" starts at `start`. Returns the index after it, or -1 with nothing read. */
   readRow(start: number): number {
+    const { unresolved } = this.shared;
+    const count = unresolved.length;
+    if (this.rowFormulas.length > 0) this.rowFormulas = [];
+    const end = this.readCells(start);
+    if (end < 0) unresolved.length = count;
+    else for (const { id, formula } of this.rowFormulas) this.shared.define(id, formula);
+    return end;
+  }
+
+  private readCells(start: number): number {
     const { bytes, context, cols, types, formatIds, rawEnd, formulaEnd, hashes, raw, formula } = this;
     const { text, formats, typeSeeds } = context;
     let i = start + 4;
@@ -291,13 +308,46 @@ export class RowReader implements CellSink {
       if (bytes[i++] !== GT) return -1;
 
       if (matches(bytes, i, FORMULA_START)) {
-        const from = i + 3;
-        const to = plainTextEnd(bytes, from);
-        if (to < 0 || !matches(bytes, to, FORMULA_END)) return -1;
-        formula.reserve(formulaLength, to - from);
-        for (let k = from; k < to; k++) formula.bytes[formulaLength++] = bytes[k]!;
-        formulaChars += to - from;
-        i = to + 4;
+        i += 2;
+        let isShared = false;
+        let id = "";
+        while (bytes[i] === SPACE) {
+          i++;
+          if (matches(bytes, i, SHARED)) {
+            isShared = true;
+            i += SHARED.length;
+            continue;
+          }
+          const isId = matches(bytes, i, SHARED_ID);
+          if (!isId && !matches(bytes, i, SHARED_RANGE)) return -1;
+          const from = (i += isId ? SHARED_ID.length : SHARED_RANGE.length);
+          while (bytes[i]! >= ZERO && bytes[i] !== AMPERSAND && bytes[i] !== LT) i++;
+          if (bytes[i] !== QUOTE) return -1;
+          if (isId) id = asciiText(bytes, from, i);
+          i++;
+        }
+        if (isShared !== (id !== "")) return -1;
+        const isClosed = bytes[i] === SLASH && bytes[i + 1] === GT;
+        if (!isClosed && bytes[i] !== GT) return -1;
+        i += isClosed ? 2 : 1;
+        const to = isClosed ? i : plainTextEnd(bytes, i);
+        if (to < 0 || !(isClosed || matches(bytes, to, FORMULA_END))) return -1;
+        if (to > i) {
+          formula.reserve(formulaLength, to - i);
+          for (let k = i; k < to; k++) formula.bytes[formulaLength++] = bytes[k]!;
+          formulaChars += to - i;
+          if (isShared) this.rowFormulas.push({ id, formula: { formula: asciiText(bytes, i, to), row, col } });
+        } else if (isShared) {
+          const text = this.sharedFormulaAt(id, row, col);
+          formula.reserve(formulaLength, text.length);
+          for (let k = 0; k < text.length; k++) {
+            const c = text.charCodeAt(k);
+            if (c > 127) return -1;
+            formula.bytes[formulaLength++] = c;
+          }
+          formulaChars += text.length;
+        }
+        i = isClosed ? to : to + FORMULA_END.length;
       }
 
       let type: number;
@@ -433,6 +483,14 @@ export class RowReader implements CellSink {
     };
   }
 
+  /** "" for a formula that an earlier block must define. */
+  private sharedFormulaAt(id: string, row: number, col: number): string {
+    const own = this.rowFormulas.findLast((entry) => entry.id === id);
+    const text = own ? movableFormula(own.formula)(row, col) : this.shared.at(id, row, col);
+    if (text === undefined) this.shared.unresolved.push({ id, row, col });
+    return text ?? "";
+  }
+
   /** Characters added. */
   private append(column: ByteColumn, text: string): number {
     if (text === "") return 0;
@@ -466,7 +524,11 @@ export class RowReader implements CellSink {
 }
 
 function numberAt(bytes: Uint8Array, start: number, end: number): number {
+  return parseFloat(asciiText(bytes, start, end));
+}
+
+function asciiText(bytes: Uint8Array, start: number, end: number): string {
   let text = "";
   for (let i = start; i < end; i++) text += String.fromCharCode(bytes[i]!);
-  return parseFloat(text);
+  return text;
 }

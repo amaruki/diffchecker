@@ -5,7 +5,7 @@ import { deflateRawSync } from "node:zlib";
 import { generalText } from "../src/core/format";
 import { cellIndex, readCell, type PackedWorkbook } from "../src/core/pack";
 import { parseWorkbook } from "../src/core/parse";
-import { shiftFormula } from "../src/core/xlsx/sharedFormula";
+import { movableFormula } from "../src/core/xlsx/sharedFormula";
 import { attribute, attributes, decodeXml, XmlScanner, type XmlTag } from "../src/core/xlsx/xml";
 import { XlsxPackage } from "../src/core/xlsx/zip";
 
@@ -168,8 +168,9 @@ test("attribute reads exact names only", () => {
   expect(decodeXml("a_b &unknown; &#99999999; \r\n")).toBe("a_b &unknown; &#99999999; \n");
 });
 
-test("shiftFormula moves relative references only", () => {
-  expect(shiftFormula("A1+$A1+A$1+$A$1+LOG10(B2)+Sheet1!C3+TAXES2024", 2, 1)).toBe("B3+$A3+B$1+$A$1+LOG10(C4)+Sheet1!D5+TAXES2024");
+test("a shared formula moves relative references only", () => {
+  const at = movableFormula({ formula: "A1+$A1+A$1+$A$1+LOG10(B2)+Sheet1!C3+TAXES2024", row: 4, col: 6 });
+  expect(at(6, 7)).toBe("B3+$A3+B$1+$A$1+LOG10(C4)+Sheet1!D5+TAXES2024");
 });
 
 test("plain cells read the same as cells in any other form", async () => {
@@ -193,6 +194,26 @@ test("plain cells read the same as cells in any other form", async () => {
   // A space inside the tag is the same XML, but not the plain form.
   expect(grid).toEqual(await gridOf(cells.map((c) => c.replace("</c>", "</c >").replace("/>", " />"))));
   expect(grid.valueHashes!.hashes).toEqual(hashValues(grid, { ignoreCase: false, trimWhitespace: false }, grid.valueHashes!.seed));
+});
+
+test("shared formulas read the same in any form", async () => {
+  const define = (ref: string, id: number, formula: string, value = "<v>1</v>") => `<c r="${ref}"><f t="shared" ref="A1:Z99" si="${id}">${formula}</f>${value}</c>`;
+  const use = (ref: string, id: number) => `<c r="${ref}"><f t="shared" si="${id}"/><v>2</v></c>`;
+  const list = [
+    [define("A1", 0, "B1+$C$1"), use("D1", 0), use("E1", 7)],
+    [use("A2", 0), `<c r="B2" t="str"><f si="0" t="shared"></f><v>x</v></c>`, define("C2", 1, "A1&amp;B1"), use("D2", 1)],
+    // The error value sends the row to the tokenizer after its first cells were read, one of them an old use of id 0.
+    [use("A3", 0), define("B3", 0, "Z9*2"), use("C3", 0), `<c r="D3" t="e"><v>#N/A</v></c>`],
+    [use("A4", 0), define("C4", 2, "SUM(é1)"), use("D4", 2), use("E4", 1)],
+    [use("A5", 2), `<c r="B5"><f t="array" ref="B5:B6">A1</f><v>3</v></c>`, `<c r="C5"><f si="0">A9</f><v>3</v></c>`, `<c r="D5"><f/><v>3</v></c>`],
+    [`<c r="A6"><f t="shared" si="0"/></c>`, `<c r="B6"><f t="shared" si="00"/><v>1</v></c>`, define("C6", 3, "_xlfn.X(A1)"), use("D6", 3)],
+  ];
+  const sheetOf = (change: (cell: string) => string) => rows(list.map((cells, r) => `<row r="${r + 1}">${cells.map(change).join("")}</row>`).join(""));
+  const gridOf = async (sheet: string) => (await parseWorkbook(xlsx({ sheet }), "f.xlsx")).sheets[0]!.grid;
+  const grid = await gridOf(sheetOf((c) => c));
+  expect(grid).toEqual(await gridOf(sheetOf((c) => c.replace("</c>", "</c >"))));
+  const formulaAt = (row: number, col: number) => readCell(grid, cellIndex(grid, row, col)).formula;
+  expect([formulaAt(0, 3), formulaAt(0, 4), formulaAt(1, 1), formulaAt(2, 0), formulaAt(2, 2), formulaAt(3, 0)]).toEqual(["E1+$C$1", null, "C2+$C$1", "B3+$C$1", "AA9*2", "Y10*2"]);
 });
 
 describe("parsing in blocks", () => {
