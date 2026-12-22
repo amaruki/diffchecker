@@ -5,7 +5,7 @@
  *  - Zero console errors, zero uncaught exceptions, zero CSP violations
  *  - Theme switcher, Spreadsheet sample diff, Grid keyboard navigation, Settings toggle,
  *    search, hidden columns, rows set aside, filter, full view,
- *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, and Text/JSON sample diff
+ *    Save -> Saved dialog -> Open report -> Back -> 2-step Delete, Text/JSON sample diff, and the text editor
  */
 import { spawn, type Subprocess } from "bun";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -353,8 +353,24 @@ try {
     "JSON sample structural diff",
   );
 
+  const change = `document.querySelector('input[aria-label="Go to change"]')`;
+  await cdp.waitFor(`${change}?.value === '1'`, "first changed text block");
+  await cdp.eval(`(() => { const field = ${change}; field.value = '4'; field.form.requestSubmit(); })()`);
+  await cdp.waitFor(`${change}?.value === '4'`, "jump to fourth changed block");
+
+  // 8. Edit one side in its pane, format its source, and close the editor with Escape
+  const editor = `document.querySelector('textarea[aria-label="Original text"]')`;
+  await cdp.clickRequired(`document.querySelector('button[aria-label="Edit original text"]')`, "Edit original text button");
+  await cdp.waitFor(`${editor} && document.activeElement === ${editor}`, "focused editor in the original pane");
+  await cdp.clickRequired(buttonNamed("Format"), "Format button");
+  await cdp.waitFor(`document.querySelector('[data-editor-line][data-status="changed"] mark')`, "change marks in the editor");
+  await cdp.send("Input.insertText", { text: "x" });
+  await cdp.waitFor(`document.body.innerText.includes('is not valid JSON')`, "comparison of the edited text");
+  await cdp.eval(`${editor}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  await cdp.waitFor(`!${editor} && document.activeElement?.getAttribute('aria-describedby') === 'line-navigation'`, "Escape to close the editor");
+
   assert(errors.length === 0, `Expected 0 browser errors, got ${errors.length}:\n${errors.join("\n")}`);
-  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Rows set aside, Filter, Full view, Save/Report/Delete, and Text/JSON verified with 0 errors.");
+  console.log("Smoke test passed: CSP (HTML + Worker), Theme, Spreadsheet, Settings, Grid Nav, Search, Hidden columns, Rows set aside, Filter, Full view, Save/Report/Delete, Text/JSON, and Text editor verified with 0 errors.");
 } finally {
   cdp?.close();
   chrome?.kill();

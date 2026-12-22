@@ -11,7 +11,7 @@ src/text/      Pure text & JSON logic: lines, inline (word diff), json, diffText
 src/worker/    Web Workers (diff.worker.ts, text.worker.ts); typed protocols; main-thread clients
 src/state/     Explicit state machines (machine.ts, textMachine.ts) and browser persistence (IndexedDB / localStorage / gzip report encoding)
 src/ui/        Spreadsheet UI components, plus navigation.ts and scrollSync.ts shared by both modes
-src/ui/text/   Text & JSON UI: TextMode, TextInputPanel, TextOptionsBar, TextDiffView, TextPane
+src/ui/text/   Text & JSON UI: TextMode, TextInputPanel, TextOptionsBar, TextDiffView, TextPane, TextEditor
 src/App.tsx    Shell with mode tabs; both modes stay mounted so switching modes preserves loaded files
 tests/         Bun test suites
 scripts/       Sample generator (make-samples.ts) and headless Chromium smoke test (smoke-test.ts)
@@ -28,6 +28,7 @@ scripts/       Sample generator (make-samples.ts) and headless Chromium smoke te
 - **Search runs in the worker.** `searchGrid` scans the joined raw text once per side, then checks the displayed text only of cells whose number format can change it. The main thread turns the matching cell indexes into stops in display order.
 - **The filter only changes what is shown.** `filterRows` runs in the worker and returns one mark per row and side. The main thread combines the marks with the aligned rows, so the diff, its counts, and later changes to the options do not need a new filter run.
 - **Progress counts inflated bytes.** `parseWorkbook` divides the bytes inflated so far by the sizes the ZIP directory declares for the styles, strings, and sheets. The worker sends a message only when the whole percentage changes. The worker reads one file at a time, so `percent` is null for the file that waits.
+- **The text editor lies over painted lines.** `TextEditor` puts a transparent textarea and the colored lines in one scroll container, so they cannot drift apart. `alignLinesToView` (`src/text/view.ts`) maps its lines to the rows of the other pane for scrolling. Formatted JSON has no such map, so its source shows without change colors until **Format** makes both texts equal.
 - **Hash-based row & line alignment.** Each row/line receives a normalized signature and a 53-bit hash (`cyrb53` in `src/core/hash.ts`). Alignment (`src/core/align.ts`) uses hash maps and a longest-increasing-subsequence (patience diff) pass rather than quadratic nested loops. Equal hashes are confirmed by comparing signatures, so hash collisions cannot hide differences.
 - **Virtualized panes.** `@tanstack/react-virtual` virtualizes rows and columns in both panes (`DiffGrid` and `TextPane`), keeping scroll interactions responsive on large files.
 
@@ -169,5 +170,6 @@ Text & JSON mode (measured with `bun`; same engine runs in the worker):
 - **No incremental diff.** Each edit sends both full texts to the worker and recomputes everything (3–5 s per edit on 450k-line JSON). *Future:* cache parsed and printed sides by text.
 - **No cancellation.** Same as spreadsheet mode: a stale diff runs to completion before the next one starts.
 - **Gap pairing limits.** Gaps with more than 10,000 line pairs (4,096 for array elements) pair by position.
-- **Long lines & large edits.** Lines are compared in full but rendered up to 4,000 characters; inputs over 1,000,000 characters are compared but not editable in the input box.
+- **Long lines & large edits.** Lines are compared in full but rendered up to 4,000 characters; inputs over 1,000,000 characters are compared but not editable.
+- **An editor has no gap rows.** A textarea cannot hold the empty rows that keep the panes aligned, so only the cursor line (or the middle line) is at the same height in both panes while editing. *Future:* a text editor component with inserted blocks, at the cost of a dependency.
 - **Encoding.** Only UTF-8 and BOM-marked UTF-16 are detected. Legacy encodings (Latin-1, Shift-JIS) decode with replacement characters.

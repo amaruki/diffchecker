@@ -13,6 +13,16 @@ export function splitLines(text: string): string[] {
   return lines;
 }
 
+/** Offset of the first character of each line. Expects "\n" line endings; "a\n" has two lines, as in an editor. */
+export function lineStarts(text: string): Int32Array {
+  let count = 1;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) count++;
+  const starts = new Int32Array(count);
+  let line = 0;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts[++line] = i + 1;
+  return starts;
+}
+
 /** Comparison form of a line under the text options. */
 export function normalizeLine(line: string, opts: LineOptions): string {
   let out = line;

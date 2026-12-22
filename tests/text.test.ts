@@ -4,10 +4,10 @@ import { decodeText, TextDecodeError } from "../src/text/decode";
 import { diffTexts } from "../src/text/diffText";
 import { inlineDiff } from "../src/text/inline";
 import { canonicalJson, childPath, formatPath, lineResolver, parseJson, printJson } from "../src/text/json";
-import { splitLines } from "../src/text/lines";
-import { highlightsAt, lineAt, packTextDiff } from "../src/text/pack";
+import { lineStarts, splitLines } from "../src/text/lines";
+import { areSourceLines, highlightsAt, lineAt, packLines, packTextDiff } from "../src/text/pack";
 import { DEFAULT_TEXT_OPTIONS, type TextDiffOptions, type TextInput } from "../src/text/types";
-import { changeStarts, visibleLines } from "../src/text/view";
+import { alignLinesToView, changeStarts, visibleLines } from "../src/text/view";
 
 const opts = (o: Partial<TextDiffOptions> = {}): TextDiffOptions => ({ ...DEFAULT_TEXT_OPTIONS, ...o });
 const txt = (text: string, name: string | null = null): TextInput => ({ name, text });
@@ -20,6 +20,11 @@ describe("splitLines", () => {
     expect(splitLines("")).toEqual([]);
     expect(splitLines("\n")).toEqual([""]);
   });
+});
+
+test("lineStarts counts the empty line after a final newline, as an editor does", () => {
+  expect([...lineStarts("ab\n\nc\n")]).toEqual([0, 3, 4, 6]);
+  expect([...lineStarts("")]).toEqual([0]);
 });
 
 describe("plain text diff", () => {
@@ -215,6 +220,33 @@ describe("view helpers", () => {
     const visible = visibleLines(status, false);
     expect([...changeStarts(visible, status)]).toEqual([1, 4]);
   });
+});
+
+describe("alignLinesToView", () => {
+  const visible = (d: ReturnType<typeof packTextDiff>, onlyChanges: boolean, context?: number) => visibleLines(d.rows.status, onlyChanges, context);
+
+  test("an entry without a line on this side points to the next line", () => {
+    const d = packTextDiff(diffTexts(txt("a\nb\nc"), txt("a\nnew\nb\nc"), opts()));
+    const original = alignLinesToView(visible(d, false), d.rows.orig, 3);
+    expect([...original.visibleToLine]).toEqual([0, 1, 1, 2]);
+    expect([...original.lineToVisible]).toEqual([0, 2, 3]);
+    expect([...alignLinesToView(visible(d, false), d.rows.mod, 4).lineToVisible]).toEqual([0, 1, 2, 3]);
+  });
+
+  test("hidden lines point to the gap that replaces them", () => {
+    const text = ["a", "b", "c", "d", "e", "f", "g"];
+    const d = packTextDiff(diffTexts(txt(text.join("\n")), txt(text.join("\n").replace("d", "X d X")), opts()));
+    const v = visible(d, true, 0);
+    expect(v).toHaveLength(3);
+    const { lineToVisible, visibleToLine } = alignLinesToView(v, d.rows.orig, 7);
+    expect([...lineToVisible]).toEqual([0, 0, 0, 1, 2, 2, 2]);
+    expect([...visibleToLine]).toEqual([0, 3, 4]);
+  });
+});
+
+test("areSourceLines tells a text from its formatted version", () => {
+  expect(areSourceLines(packLines(["{", "}"]), "{\r\n}\n")).toBe(true);
+  expect(areSourceLines(packLines(["{", "}"]), "{}")).toBe(false);
 });
 
 describe("packTextDiff", () => {

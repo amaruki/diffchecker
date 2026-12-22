@@ -1,24 +1,26 @@
-import { FieldGroup } from "@/components/ui/field";
+import { FolderOpenIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   modeLayout,
   intakeLayout,
-  inputsLayout,
+  intakeSides,
   introHeading,
   introDescription,
   introLayout,
-  intakeNote,
   errorBanner,
   resultLayout,
   resultPlaceholder,
   spinner,
-  panel,
+  page,
+  sidesRow,
   warningBanner,
   infoBanner,
 } from "../styles";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps } from "react";
 import { INITIAL_TEXT_STATE, isComparable, textReducer, type TextSlot } from "../../state/textMachine";
 import type { ComparisonSnapshot } from "../../state/savedComparisons";
+import { unifyLineEndings } from "../../text/lines";
+import { areSourceLines, lineAt } from "../../text/pack";
 import { readTextFile, TextDecodeError } from "../../text/decode";
 import { DEFAULT_TEXT_OPTIONS, type TextDiffOptions, type TextInput } from "../../text/types";
 import type { Side } from "../../worker/protocol";
@@ -26,11 +28,19 @@ import { TextWorkerClient } from "../../worker/textClient";
 import { textSample, type TextSampleKind } from "../samples";
 import { plural } from "../summary";
 import { TextDiffView } from "./TextDiffView";
-import { TextInputPanel, type TextPanelVariant } from "./TextInputPanel";
+import type { LinePosition } from "./TextEditor";
+import { EDIT_LIMIT, TextInputPanel } from "./TextInputPanel";
 import { TextOptionsBar } from "./TextOptionsBar";
 import { Icon } from "../Icon";
 import { DropOverlay } from "../DropOverlay";
 import { useSavedComparisons } from "../SavedComparisons";
+
+/** The texts a comparison was made from, for its pane names and to tell source lines from formatted ones. */
+interface ComparedInput {
+  name: string;
+  text: string;
+}
+type ComparedInputs = Record<Side, ComparedInput>;
 
 /** Wait after the last keystroke before comparing again. */
 const DEBOUNCE_MS = 250;
@@ -56,15 +66,18 @@ export function TextMode({ active }: { active: boolean }) {
   const [workerError, setWorkerError] = useState<string | null>(null);
   const [slowRun, setSlowRun] = useState(false);
   const [pendingDebounce, setPendingDebounce] = useState(false);
-  const [renderedNames, setRenderedNames] = useState<{ original: string; modified: string } | null>(null);
+  const [compared, setCompared] = useState<ComparedInputs | null>(null);
   const [options, setOptions] = useState<TextDiffOptions>(DEFAULT_TEXT_OPTIONS);
   const [onlyChanges, setOnlyChanges] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [navHost, setNavHost] = useState<HTMLDivElement | null>(null);
+  const pairInput = useRef<HTMLInputElement>(null);
   const readId = useRef(0);
-  const requestNamesRef = useRef<Map<number, { original: string; modified: string }>>(new Map());
-  /** Editors open while a result is shown. View state only; the comparison does not depend on it. */
-  const [editing, setEditing] = useState(true);
-  /** How the inputs last changed. Typing keeps the editors open; a paste or a file load folds them. */
-  const lastInput = useRef<"paste" | "type" | "file">("type");
+  const requestInputsRef = useRef<Map<number, ComparedInputs>>(new Map());
+  /** The side whose pane is an editor while a result is shown. View state only; the comparison does not depend on it. */
+  const [editing, setEditing] = useState<{ side: Side; start: LinePosition | null } | null>(null);
+  /** How the inputs last changed. Typing continues in the pane when the result appears; a paste or a file shows only the result. */
+  const lastInput = useRef<{ how: "type"; side: Side; caret: LinePosition } | { how: "paste" | "file" }>({ how: "file" });
   const originalRef = useRef<HTMLTextAreaElement>(null);
   const modifiedRef = useRef<HTMLTextAreaElement>(null);
   const resultsRef = useRef<HTMLElement>(null);
@@ -76,18 +89,18 @@ export function TextMode({ active }: { active: boolean }) {
     };
     const c = new TextWorkerClient((msg) => {
       if (msg.type === "diffed") {
-        const names = requestNamesRef.current.get(msg.id);
-        requestNamesRef.current.delete(msg.id);
-        if (names) setRenderedNames(names);
+        const inputs = requestInputsRef.current.get(msg.id);
+        requestInputsRef.current.delete(msg.id);
+        if (inputs) setCompared(inputs);
         dispatch({ type: "DIFF_SUCCEEDED", requestId: msg.id, diff: msg.diff, diffMs: msg.diffMs });
       } else {
-        requestNamesRef.current.delete(msg.id);
+        requestInputsRef.current.delete(msg.id);
         dispatch({ type: "DIFF_FAILED", requestId: msg.id, error: msg.message });
       }
     }, onCrash);
     setClient(c);
     return () => {
-      requestNamesRef.current.clear();
+      requestInputsRef.current.clear();
       c.terminate();
     };
   }, [workerGeneration]);
@@ -98,12 +111,15 @@ export function TextMode({ active }: { active: boolean }) {
       return;
     }
     setPendingDebounce(true);
-    const origName = displayName(state.original);
-    const modName = displayName(state.modified);
+    const inputs = { original: toInput(state.original), modified: toInput(state.modified) };
+    const names = { original: displayName(state.original), modified: displayName(state.modified) };
     const timer = setTimeout(() => {
       setPendingDebounce(false);
-      const id = client.diff(toInput(state.original), toInput(state.modified), options);
-      requestNamesRef.current.set(id, { original: origName, modified: modName });
+      const id = client.diff(inputs.original, inputs.modified, options);
+      requestInputsRef.current.set(id, {
+        original: { name: names.original, text: inputs.original.text },
+        modified: { name: names.modified, text: inputs.modified.text },
+      });
       dispatch({ type: "DIFF_STARTED", requestId: id });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
@@ -119,27 +135,28 @@ export function TextMode({ active }: { active: boolean }) {
     return () => clearTimeout(timer);
   }, [workerError, state.comparison.status]);
 
-  const restartEngine = useCallback((clearInputs: boolean) => {
+  const restartEngine = (clearInputs: boolean) => {
     setWorkerError(null);
     setSlowRun(false);
     setPendingDebounce(false);
     if (clearInputs) {
       dispatch({ type: "CLEARED", side: "original" });
       dispatch({ type: "CLEARED", side: "modified" });
-      setEditing(true);
     }
     setWorkerGeneration((g) => g + 1);
-  }, []);
+  };
 
-  const onText = useCallback((side: Side, text: string, how: "paste" | "type") => {
-    lastInput.current = how;
+  const onText = useCallback((side: Side, text: string, how: "paste" | "type", caret: LinePosition) => {
+    lastInput.current = how === "type" ? { how, side, caret } : { how };
     dispatch({ type: "TEXT_EDITED", side, text });
   }, []);
-  const onClear = useCallback((side: Side) => dispatch({ type: "CLEARED", side }), []);
+  const onClear = (side: Side) => {
+    dispatch({ type: "CLEARED", side });
+  };
 
   const loadFile = useCallback(async (side: Side, file: File) => {
     const requestId = ++readId.current;
-    lastInput.current = "file";
+    lastInput.current = { how: "file" };
     dispatch({ type: "FILE_SELECTED", side, fileName: file.name, requestId });
     try {
       dispatch({ type: "FILE_READ_SUCCEEDED", side, requestId, text: await readTextFile(file) });
@@ -150,35 +167,38 @@ export function TextMode({ active }: { active: boolean }) {
   }, []);
 
   /** Dropping two files at once fills both sides in order. */
-  const onFiles = useCallback(
-    (side: Side, files: File[]) => {
-      const [first, second] = files;
-      if (first && second) {
-        // A new pair: show its result folded, even if the editors were open for the old pair.
-        setEditing(false);
-        void loadFile("original", first);
-        void loadFile("modified", second);
-      } else if (first) {
-        void loadFile(side, first);
-      }
-    },
-    [loadFile],
-  );
+  const onFiles = (side: Side, files: File[]) => {
+    const [first, second] = files;
+    if (!first) return;
+    if (second) {
+      setEditing(null);
+      void loadFile("original", first);
+      void loadFile("modified", second);
+    } else {
+      void loadFile(side, first);
+    }
+  };
 
   const cmp = state.comparison;
   const shown = cmp.status === "done" ? cmp : cmp.status === "running" ? cmp.previous : null;
   const hasResult = shown !== null;
   const canSwap = state.original.status !== "reading" && state.modified.status !== "reading";
 
-  // When a result first appears, fold the editors into a strip so the diff gets the screen.
-  // Move focus cleanly so folding an active textarea never drops focus to document.body.
-  useEffect(() => {
-    if (hasResult && lastInput.current !== "type") {
-      setEditing((wasEditing) => {
-        if (wasEditing) requestAnimationFrame(() => resultsRef.current?.focus());
-        return false;
+  // Typing moves between the first screen and the pane without losing the cursor, so no key press is lost.
+  useLayoutEffect(() => {
+    if (!hasResult) {
+      if (editing) (editing.side === "original" ? originalRef : modifiedRef).current?.focus();
+      setEditing(null);
+      setToolsOpen(false);
+    } else if (lastInput.current.how === "type") {
+      setEditing({ side: lastInput.current.side, start: lastInput.current.caret });
+    } else {
+      requestAnimationFrame(() => {
+        resultsRef.current?.focus({ preventScroll: true });
+        if (resultsRef.current?.getClientRects().length) window.scrollTo(0, 0);
       });
     }
+    // `editing` is deliberately not a dependency: only a result that appears or disappears moves the cursor.
   }, [hasResult]);
 
   /** After a whole document is pasted into one empty side, move the cursor to the other empty side. */
@@ -194,18 +214,45 @@ export function TextMode({ active }: { active: boolean }) {
   const newComparison = () => {
     dispatch({ type: "CLEARED", side: "original" });
     dispatch({ type: "CLEARED", side: "modified" });
-    setEditing(true);
     requestAnimationFrame(() => originalRef.current?.focus());
   };
 
   const bothEmpty = state.original.status === "empty" && state.modified.status === "empty";
-  /** No result yet: the editors take the page. */
+  /** No result yet: the inputs take the page. */
   const intake = !hasResult;
-  const variant: TextPanelVariant = intake ? "intake" : editing ? "editor" : "strip";
-  const openEditors = useCallback((side: Side) => {
-    setEditing(true);
-    requestAnimationFrame(() => (side === "original" ? originalRef : modifiedRef).current?.focus());
+  const compact = !intake && !editing && !toolsOpen;
+  const openEditor = useCallback((side: Side, start: LinePosition | null) => setEditing({ side, start }), []);
+  const closeEditor = useCallback(() => {
+    setEditing(null);
+    // The panes leave with the editor when both texts are equal.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) resultsRef.current?.focus();
+    });
   }, []);
+  const shownDiff = shown?.diff ?? null;
+  const isSource = useMemo((): Record<Side, boolean> => {
+    if (!shownDiff || !compared) return { original: false, modified: false };
+    const check = (side: Side) => {
+      if (shownDiff.format === "text") return true;
+      const { text } = compared[side];
+      return text.length <= EDIT_LIMIT && areSourceLines(side === "original" ? shownDiff.left : shownDiff.right, text);
+    };
+    return { original: check("original"), modified: check("modified") };
+  }, [shownDiff, compared]);
+  /** Types the formatted lines over the source, so the browser's undo can take it back. */
+  const formatter = (side: Side): (() => void) | null => {
+    if (shownDiff?.format !== "json" || isSource[side]) return null;
+    const lines = side === "original" ? shownDiff.left : shownDiff.right;
+    if (lines.text.length + lines.count > EDIT_LIMIT) return null;
+    return () => {
+      const el = (side === "original" ? originalRef : modifiedRef).current;
+      if (!el) return;
+      el.focus();
+      el.select();
+      document.execCommand("insertText", false, Array.from({ length: lines.count }, (_, i) => lineAt(lines, i)).join("\n"));
+      el.setSelectionRange(0, 0);
+    };
+  };
   const loadSample = (kind: TextSampleKind) => {
     const pair = textSample(kind);
     onFiles("original", [pair.original, pair.modified]);
@@ -222,8 +269,8 @@ export function TextMode({ active }: { active: boolean }) {
 
   const openSaved = (snapshot: ComparisonSnapshot) => {
     if (snapshot.mode !== "text") return;
-    lastInput.current = "file";
-    setEditing(false);
+    lastInput.current = { how: "file" };
+    setEditing(null);
     setOptions(snapshot.options);
     setOnlyChanges(snapshot.onlyChanges);
     dispatch({ type: "RESTORED", original: snapshot.original, modified: snapshot.modified });
@@ -239,55 +286,138 @@ export function TextMode({ active }: { active: boolean }) {
   });
 
   const stale = cmp.status === "running" || pendingDebounce;
-  const shownOriginalName = renderedNames?.original ?? displayName(state.original);
-  const shownModifiedName = renderedNames?.modified ?? displayName(state.modified);
+  const shownOriginalName = compared?.original.name ?? displayName(state.original);
+  const shownModifiedName = compared?.modified.name ?? displayName(state.modified);
+
+  const panel = (side: Side): ComponentProps<typeof TextInputPanel> => ({
+    variant: intake ? "intake" : "strip",
+    label: side === "original" ? "Original" : "Modified",
+    side,
+    slot: state[side],
+    onText,
+    onFiles,
+    onClear,
+    editing: editing?.side === side,
+    onEdit: (target) => openEditor(target, null),
+    onDone: closeEditor,
+    onFormat: formatter(side),
+    onPastedWhole,
+    textareaRef: side === "original" ? originalRef : modifiedRef,
+  });
+
+  const editingSlot = editing ? state[editing.side] : null;
+  const editor =
+    editing && editingSlot?.status === "ready"
+      ? {
+          ...editing,
+          text: unifyLineEndings(editingSlot.text),
+          onText: (text: string) => dispatch({ type: "TEXT_EDITED", side: editing.side, text }),
+          onDone: closeEditor,
+          textareaRef: editing.side === "original" ? originalRef : modifiedRef,
+        }
+      : null;
 
   return (
-    <div className={intake ? `${modeLayout} ${intakeLayout}` : modeLayout} hidden={!active}>
+    <div className={intake ? intakeLayout : modeLayout} hidden={!active}>
       {intake ? (
         <div className={introLayout}>
-          <div>
+          <div className="min-w-0">
             <h1 className={introHeading}>Compare text &amp; JSON</h1>
             <p className={introDescription}>
-              Paste text or drop files for line-by-line diffs with inline word highlights and structural JSON inspection.
+              Paste or drop both versions to compare. {options.format === "auto" && "JSON is detected automatically."}
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {saved.historyButton}
-            <Button variant="outline" size="sm" onClick={() => loadSample("json")}>
-              JSON sample
+          {bothEmpty && (
+            <Button className="max-sm:w-full" onClick={() => pairInput.current?.click()}>
+              <FolderOpenIcon aria-hidden /> Choose both files…
             </Button>
-            <Button variant="outline" size="sm" onClick={() => loadSample("text")}>
-              Text sample
-            </Button>
-          </div>
+          )}
+          <input
+            ref={pairInput}
+            type="file"
+            hidden
+            multiple
+            onChange={(e) => {
+              const files = Array.from(e.currentTarget.files ?? []);
+              e.currentTarget.value = "";
+              onFiles("original", files);
+            }}
+          />
         </div>
       ) : (
         <h1 className="sr-only">Text and JSON comparison</h1>
       )}
 
-      {variant === "strip" ? (
-        <section
-          id="text-inputs"
-          className={`${panel} grid grid-cols-1 divide-y divide-border min-[721px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] min-[721px]:divide-x min-[721px]:divide-y-0`}
-          aria-label="Inputs"
-        >
-          <TextInputPanel
-            variant="strip"
-            label="Original"
-            side="original"
-            slot={state.original}
-            onText={onText}
-            onFiles={onFiles}
-            onClear={onClear}
-            onEdit={openEditors}
-            onPastedWhole={onPastedWhole}
-            textareaRef={originalRef}
-          />
-          <div className="hidden items-center justify-center bg-surface-subtle/50 px-1 min-[721px]:flex">
+      {intake && (
+        <section className={`${intakeSides} min-[721px]:min-h-80 min-[721px]:flex-1`} aria-label="Inputs">
+          <TextInputPanel {...panel("original")} />
+          <TextInputPanel {...panel("modified")} />
+        </section>
+      )}
+
+      <TextOptionsBar
+        intake={intake}
+        lead={
+          <>
+            <div ref={setNavHost} className="contents" />
+            {!intake && !editing && (
+              <Button variant="outline" size="sm" className="ml-auto min-[901px]:hidden" aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+                {toolsOpen ? "Hide tools" : onlyChanges ? "Tools · Filtered" : "Tools"}
+              </Button>
+            )}
+          </>
+        }
+        compact={compact}
+        options={options}
+        onChange={setOptions}
+        resolved={shown?.diff.format ?? null}
+        showFilter={isComparable(state)}
+        onlyChanges={onlyChanges}
+        onOnlyChangesChange={setOnlyChanges}
+        subrow={saved.toolbarSubrow}
+        actions={
+          <>
+            {bothEmpty ? (
+              <>
+                <Button variant="link" size="sm" onClick={() => loadSample("json")}>
+                  JSON sample
+                </Button>
+                <Button variant="link" size="sm" onClick={() => loadSample("text")}>
+                  Text sample
+                </Button>
+                {saved.historyButton}
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={intake ? undefined : "min-[721px]:hidden"}
+                  onClick={() => dispatch({ type: "SWAPPED" })}
+                  disabled={!canSwap}
+                  title="Swap Original and Modified"
+                >
+                  <Icon name="swap" size={14} /> Swap
+                </Button>
+                {saved.saveActions}
+                {saved.historyButton}
+                <Button variant="outline" size="sm" onClick={newComparison} title="Clear both sides and paste or drop the next pair">
+                  New comparison
+                </Button>
+              </>
+            )}
+          </>
+        }
+      />
+
+      {!intake && (
+        <section className={`${sidesRow} bg-surface-subtle ${compact ? "max-[900px]:hidden" : ""}`} aria-label="Inputs">
+          <div className="flex min-w-0 items-stretch">
+            <TextInputPanel {...panel("original")} />
             <Button
               variant="ghost"
               size="icon-xs"
+              className="mr-1 self-center max-[720px]:hidden"
               onClick={() => dispatch({ type: "SWAPPED" })}
               disabled={!canSwap}
               aria-label="Swap Original and Modified"
@@ -296,80 +426,11 @@ export function TextMode({ active }: { active: boolean }) {
               <Icon name="swap" size={14} />
             </Button>
           </div>
-          <TextInputPanel
-            variant="strip"
-            label="Modified"
-            side="modified"
-            slot={state.modified}
-            onText={onText}
-            onFiles={onFiles}
-            onClear={onClear}
-            onEdit={openEditors}
-            onPastedWhole={onPastedWhole}
-            textareaRef={modifiedRef}
-          />
+          <TextInputPanel {...panel("modified")} />
         </section>
-      ) : (
-        <FieldGroup id="text-inputs" className={inputsLayout} role="region" aria-label="Inputs">
-          {(["original", "modified"] as const).map((side) => (
-            <TextInputPanel
-              key={side}
-              variant={variant}
-              label={side === "original" ? "Original" : "Modified"}
-              side={side}
-              slot={state[side]}
-              onText={onText}
-              onFiles={onFiles}
-              onClear={onClear}
-              onEdit={openEditors}
-              onPastedWhole={onPastedWhole}
-              textareaRef={side === "original" ? originalRef : modifiedRef}
-            />
-          ))}
-        </FieldGroup>
       )}
 
       <DropOverlay enabled={active && !saved.isOpen} names={{ original: slotName(state.original), modified: slotName(state.modified) }} onFiles={onFiles} />
-
-      {bothEmpty ? (
-        <div className={intakeNote}>
-          <p>Paste directly into either pane or drop two files anywhere on the page. JSON is detected and formatted automatically.</p>
-        </div>
-      ) : (
-        <TextOptionsBar
-          options={options}
-          onChange={setOptions}
-          resolved={shown?.diff.format ?? null}
-          showFilter={isComparable(state)}
-          onlyChanges={onlyChanges}
-          onOnlyChangesChange={setOnlyChanges}
-          subrow={saved.toolbarSubrow}
-          actions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                className={variant === "strip" ? "min-[721px]:hidden" : undefined}
-                onClick={() => dispatch({ type: "SWAPPED" })}
-                disabled={!canSwap}
-                title="Swap Original and Modified"
-              >
-                <Icon name="swap" size={14} /> Swap
-              </Button>
-              {hasResult && (
-                <Button variant="outline" size="sm" onClick={() => setEditing((e) => !e)} aria-expanded={variant === "editor"} aria-controls="text-inputs">
-                  {variant === "editor" ? "Hide inputs" : "Edit inputs"}
-                </Button>
-              )}
-              {saved.saveActions}
-              {saved.historyButton}
-              <Button size="sm" onClick={newComparison} title="Clear both sides and paste or drop the next pair">
-                New comparison
-              </Button>
-            </>
-          }
-        />
-      )}
 
       {saved.dialogElement}
 
@@ -418,23 +479,14 @@ export function TextMode({ active }: { active: boolean }) {
           </div>
         )}
         {shown &&
-          (shown.diff.identical ? (
-            <section
-              className={`${panel} flex flex-col gap-3 p-5 wrap-anywhere data-[stale=true]:opacity-75`}
-              data-stale={stale}
-              aria-live="polite"
-            >
-              <div className="flex items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-add/25 bg-add-tint text-add" aria-hidden>
-                  <Icon name="check" size={18} />
-                </span>
-                <div>
-                  <h2 className="text-base font-semibold tracking-tight text-foreground">No differences found</h2>
-                  <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
-                    {plural(shown.diff.counts.unchanged, "line")} compared as {shown.diff.format === "json" ? "JSON" : "plain text"}.
-                    {shown.diff.rawIdentical ? " The inputs are byte-for-byte identical." : ""}
-                  </p>
-                </div>
+          (shown.diff.identical && !editor ? (
+            <section className={`${page} wrap-anywhere data-[stale=true]:opacity-75`} data-stale={stale} aria-live="polite">
+              <div>
+                <h2 className="text-xl font-semibold text-add">No differences found</h2>
+                <p className="mt-1 text-sm text-pretty text-muted-foreground">
+                  {plural(shown.diff.counts.unchanged, "line")} compared as {shown.diff.format === "json" ? "JSON" : "plain text"}.
+                  {shown.diff.rawIdentical ? " The inputs are byte-for-byte identical." : ""}
+                </p>
               </div>
               {shown.diff.notes.map((n, i) => (
                 <p key={i} className={n.level === "warning" ? warningBanner : infoBanner}>
@@ -451,6 +503,10 @@ export function TextMode({ active }: { active: boolean }) {
               modifiedName={shownModifiedName}
               stale={stale}
               keysEnabled={active && !saved.isOpen}
+              editor={editor}
+              isSource={isSource}
+              onEdit={openEditor}
+              navHost={navHost}
             />
           ))}
       </section>

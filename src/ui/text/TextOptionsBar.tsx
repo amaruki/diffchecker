@@ -6,6 +6,9 @@ import { DEFAULT_TEXT_OPTIONS, type TextDiffOptions, type TextFormat, type TextF
 import { ComparisonCheckbox, ComparisonToolbar } from "../ComparisonToolbar";
 
 interface TextOptionsBarProps {
+  intake: boolean;
+  compact: boolean;
+  lead: ReactNode;
   options: TextDiffOptions;
   onChange: (next: TextDiffOptions) => void;
   resolved: TextFormat | null;
@@ -23,6 +26,9 @@ const FORMAT_LABELS: Record<TextFormatOption, string> = {
 };
 
 export function TextOptionsBar({
+  intake,
+  compact,
+  lead,
   options,
   onChange,
   resolved,
@@ -43,6 +49,9 @@ export function TextOptionsBar({
 
   return (
     <ComparisonToolbar
+      intake={intake}
+      compact={compact}
+      lead={lead}
       customized={customized}
       actions={actions}
       subrow={subrow}

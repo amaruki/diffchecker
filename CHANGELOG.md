@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Editing in the text comparison:** **Edit**, or a double-click on a line, turns that pane into an editor at the same line, with line numbers and live change colors. The other pane follows the cursor, and `Escape` closes the editor. It replaces the separate input boxes above the result.
+- **Format:** Replaces JSON source with the formatted text of the comparison while you edit it.
 - **Hidden columns:** **Columns** above the spreadsheet result chooses which columns of a sheet are shown and compared. Differences in hidden columns are ignored, so showing only an ID column leaves only ID differences. With **Key column** row matching, these are the added and removed IDs.
 - **Rows set aside:** Click row numbers in the spreadsheet result to select rows on either side, then set them aside. They leave the comparison and move to the **Rows** list, and the rows below match again. Any row can be put back.
 - **Filter in the spreadsheet result:** Shows only the rows whose column values meet one or more conditions, such as "Status equals Closed". A row shows when either side meets them all. The comparison and its counts do not change.

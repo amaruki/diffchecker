@@ -65,3 +65,28 @@ export function lineToRow(sideRows: Int32Array, lineCount: number): Int32Array {
   });
   return out;
 }
+
+/** Where the lines of one side sit among the visible entries, for an editor that shows every line and no gaps. */
+export interface LineAlignment {
+  /** Per line, its visible entry, or the entry above it when the line is hidden. */
+  lineToVisible: Int32Array;
+  /** Per visible entry, its line, or the next line when the entry has none on this side. */
+  visibleToLine: Int32Array;
+}
+
+export function alignLinesToView(visible: Int32Array, sideRows: Int32Array, lineCount: number): LineAlignment {
+  const lineToVisible = new Int32Array(lineCount);
+  const visibleToLine = new Int32Array(visible.length);
+  let next = 0;
+  visible.forEach((k, v) => {
+    const line = k >= 0 ? sideRows[k]! : -1;
+    if (line >= 0) {
+      lineToVisible.fill(Math.max(0, v - 1), next, line);
+      lineToVisible[line] = v;
+      next = line + 1;
+    }
+    visibleToLine[v] = line >= 0 ? line : next;
+  });
+  lineToVisible.fill(Math.max(0, visible.length - 1), next);
+  return { lineToVisible, visibleToLine };
+}

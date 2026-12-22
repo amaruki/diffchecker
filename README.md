@@ -42,6 +42,7 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 - **Structural JSON diff:** Pretty-prints JSON with optional key sorting (`Ignore key order`), aligns array elements via hash anchors, and builds a clickable structural path list (e.g. `$.users[1].email`) for added, removed, changed, and type-changed values.
 - **Plain text & inline word highlights:** Compares line by line with word-level diffs inside changed lines, options to ignore whitespace, case, or blank lines, and line-ending normalization (`CRLF`/`CR`/`LF`, noted when line endings are the only difference).
 - **Context collapsing & live re-diff:** Re-runs automatically 250 ms after edits; **"Only changed lines"** keeps 3 lines of context around each change.
+- **Editing in the comparison:** **Edit**, or a double-click on a line, turns that pane into an editor at the same line, with line numbers and live change colors. The other pane follows the cursor. **Format** replaces JSON source with the formatted text of the comparison.
 - **Safety checks:** Rejects files over 100 MB, binary files (NUL bytes), and unsupported encodings; supports UTF-8 and BOM-marked UTF-16.
 
 ### UX, Saved Comparisons & Navigation
@@ -64,7 +65,8 @@ The URL hash selects the active mode: `/` for **Spreadsheet**, `/#text` for **Te
 | Click / `Shift`+click a row number | Select a row / a range of rows |
 | `Shift+Space` | Select the row of the current cell in the focused pane |
 | `Enter` / `Shift+Enter` in the search field | Jump to next / previous match |
-| `Escape` | Close the full view |
+| `Enter` in a text pane | Edit the selected line |
+| `Escape` | Close the full view or the text editor |
 
 ### Privacy & Security
 
